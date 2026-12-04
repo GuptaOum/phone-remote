@@ -25,7 +25,7 @@ const {
  * Auth: Multi-tenant JWT scoping passed via req.auth -> extra.authInfo.
  */
 
-const SERVER_VERSION = '2.1.0';
+const SERVER_VERSION = '2.2.0';
 
 // send_file caps
 const MAX_SEND_FILE_BYTES = 18 * 1024 * 1024;
@@ -63,13 +63,14 @@ const KEY_MAP = {
 };
 const KEY_NAMES = Object.keys(KEY_MAP);
 
+// Pause after an action before reading the screen it led to.
+const SETTLE_MS = 850;
+
 // Screenshot constants
-const SCREENSHOT_SETTLE_MS = 850;
 // 1092 px tall (~700 image tokens) is enough to understand a screen; hd:true
 // gives 1568 px (~1,470 tokens) for small print.
 const SCREENSHOT_MAX_EDGE = 1092;
 const SCREENSHOT_HD_MAX_EDGE = 1568;
-const SCREENSHOT_ACT_MAX_EDGE = 1092;
 const SCREENSHOT_JPEG_QUALITY = 70;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -138,27 +139,63 @@ async function captureVerifiedScreenshot(userId, deviceId) {
   return { jpeg, note: BLANK_NOTE };
 }
 
-async function maybeScreenshot(userId, deviceId, baseResult, want) {
-  if (!want || baseResult.isError) return baseResult;
-  await sleep(SCREENSHOT_SETTLE_MS);
-  try {
-    const { jpeg: raw, note } = await captureVerifiedScreenshot(userId, deviceId);
-    const jpeg = await shrinkScreenshot(raw, SCREENSHOT_ACT_MAX_EDGE);
-    const content = [...baseResult.content, { type: 'image', data: jpeg.toString('base64'), mimeType: 'image/jpeg' }];
-    if (note) content.push({ type: 'text', text: note });
-    return { content, isError: false };
-  } catch (e) {
-    return {
-      content: [...baseResult.content, { type: 'text', text: `(action succeeded, but the confirmation screenshot failed: ${e.message}. Call take_screenshot to see the current screen.)` }],
-      isError: false,
-    };
+// The screen as compact text: get_ui_tree, and the `tree` option of action tools.
+async function readScreen(userId, deviceId, { all, filter } = {}) {
+  if (!signaling.deviceSupports(userId, deviceId, 'ui_tree')) {
+    return textResult('This phone build cannot read the UI tree — update the app.', true);
   }
+  try {
+    const t = await fetchUiTree(userId, deviceId, all, 10000, filter);
+    if (t.error) return textResult(CONTROL_ERRORS[t.error] || t.error, true);
+    const nodes = t.nodes || [];
+    if (!nodes.length) {
+      return textResult(filter
+        ? `No elements matched "${filter}". Try a different substring, or call get_ui_tree without filter to see everything currently on screen.`
+        : 'The screen reported no readable elements. It is probably off or locked, or showing content that blocks accessibility. Try press_key "home", or take_screenshot to look.', true);
+    }
+    // all:true is the raw tree, untouched. Otherwise drop the repeats
+    // (see uiTreeCompact.js); neighbour merging needs the full tree.
+    const shown = all ? nodes : compactNodes(nodes, { neighbours: !filter });
+    const out = { app: t.package, nodes: shown };
+    if (t.truncated) out.note = `Truncated: only the first ${nodes.length} elements are listed. Scroll, or add filter to narrow the search.`;
+    return textResult(formatTree(out));
+  } catch (e) {
+    return textResult(e.message, true);
+  }
+}
+
+// Action tools can return the resulting screen in the same call, as a UI tree
+// and never as an image: the cheap path has to be the easy one. Tools that open
+// something new return it by default.
+const asBool = (v) => (v === 'true' ? true : v === 'false' ? false : v);
+
+function treeParams(onByDefault = false) {
+  return {
+    tree: z.preprocess(asBool, z.boolean().optional()).describe(onByDefault
+      ? 'Return the new screen as a UI tree (default true)'
+      : 'Return the UI tree afterwards (default false)'),
+    filter: z.string().optional().describe(onByDefault
+      ? 'Only tree elements containing this'
+      : 'Return only the tree elements containing this (implies tree)'),
+  };
+}
+
+async function withTree(userId, deviceId, baseResult, { tree, filter }, onByDefault = false) {
+  const want = tree ?? (onByDefault || !!filter);
+  if (!want || baseResult.isError) return baseResult;
+  await sleep(SETTLE_MS);
+  const screen = await readScreen(userId, deviceId, { filter });
+  const { text } = screen.content[0];
+  return {
+    content: [...baseResult.content, { type: 'text', text: screen.isError ? `(The action succeeded. Reading the screen: ${text})` : text }],
+    isError: false,
+  };
 }
 
 const CONTROL_ERRORS = {
   accessibility_not_enabled: "Nothing happened: the phone's Accessibility Service is off, which is what performs taps and typing. Turn it on at Settings → Accessibility → Phone Remote. Until then every touch command will no-op.",
-  no_focused_text_field: 'Nothing was typed: no text field is focused. Tap the field first (tap with screenshot:true to confirm the cursor is in it), then type_text again.',
-  gesture_rejected_by_system: 'Android refused the gesture. The screen is likely off or locked, or a system dialog is capturing input. Take a screenshot to see the current screen; press_key "home" often clears it.',
+  no_focused_text_field: 'Nothing was typed: no text field is focused. Tap the field first (get_ui_tree shows it as flag "f"), then type_text again.',
+  gesture_rejected_by_system: 'Android refused the gesture. The screen is likely off or locked, or a system dialog is capturing input. Check get_ui_tree (take_screenshot only if the tree does not explain it); press_key "home" often clears it.',
   screen_size_unknown: 'The phone has not reported its screen size yet, so the coordinates could not be resolved. Wait a second and retry.',
   key_not_accepted: 'The phone did not accept that key press.',
   paste_rejected: 'The focused field refused the paste. Make sure a text field is focused (tap it first). If it is, the app may block pasting — try type_text without method:"paste".',
@@ -177,7 +214,7 @@ async function runControl(userId, deviceId, msg, timeoutMs) {
       err: textResult(
         offlineNow
           ? 'Device is offline.'
-          : `The phone never confirmed the command (${e.message}). It may have dropped offline mid-command — the action may or may not have run. Take a screenshot to check before retrying.`,
+          : `The phone never confirmed the command (${e.message}). It may have dropped offline mid-command — the action may or may not have run. Check with get_ui_tree before retrying.`,
         true
       ),
       note: '',
@@ -332,7 +369,8 @@ const SERVER_INSTRUCTIONS = [
   'Start with list_devices to get a deviceId; most tools need it and the phone must be online.',
   'Then call get_device_status once at the start of the session and pass on any warnings to the user (Accessibility off, phone locked, phone not in English).',
   'Coordinates are normalized 0.0-1.0 fractions of the screen, never pixels.',
-  'Prefer get_ui_tree (exact tappable coordinates, cheap) over take_screenshot; use wait_for instead of fixed waits.',
+  'Navigate with get_ui_tree (exact tappable coordinates, cheap), not screenshots: call take_screenshot only when the tree does not explain the screen, then go back to the tree.',
+  'Use wait_for instead of fixed waits.',
   'If taps do nothing, call get_device_status: the phone may be locked or Accessibility may be off.',
   'uninstall_app and clear_app_storage (data) permanently delete user data: only use them when the user explicitly asked for that specific app.',
 ].join(' ');
@@ -536,27 +574,7 @@ function createPhoneRemoteServer() {
     },
     async ({ deviceId, all, filter }, { authInfo }) => {
       if (!signaling.presence.isOnline(authInfo.userId, deviceId)) return offline();
-      if (!signaling.deviceSupports(authInfo.userId, deviceId, 'ui_tree')) {
-        return textResult('This phone build cannot read the UI tree — update the app.', true);
-      }
-      try {
-        const t = await fetchUiTree(authInfo.userId, deviceId, all, 10000, filter);
-        if (t.error) return textResult(CONTROL_ERRORS[t.error] || t.error, true);
-        const nodes = t.nodes || [];
-        if (!nodes.length) {
-          return textResult(filter
-            ? `No elements matched "${filter}". Try a different substring, or call get_ui_tree without filter to see everything currently on screen.`
-            : 'The screen reported no readable elements. It is probably off or locked, or showing content that blocks accessibility. Try press_key "home", or take_screenshot to look.', true);
-        }
-        // all:true is the raw tree, untouched. Otherwise drop the repeats
-        // (see uiTreeCompact.js); neighbour merging needs the full tree.
-        const shown = all ? nodes : compactNodes(nodes, { neighbours: !filter });
-        const out = { app: t.package, nodes: shown };
-        if (t.truncated) out.note = `Truncated: only the first ${nodes.length} elements are listed. Scroll, or add filter to narrow the search.`;
-        return textResult(formatTree(out));
-      } catch (e) {
-        return textResult(e.message, true);
-      }
+      return readScreen(authInfo.userId, deviceId, { all, filter });
     }
   );
 
@@ -571,7 +589,7 @@ function createPhoneRemoteServer() {
       app: z.string().optional().describe('Wait until this package is in the foreground, e.g. "com.whatsapp"'),
       gone: z.boolean().optional().describe('Invert: wait until the thing DISAPPEARS instead (e.g. a loading spinner). Default false.'),
       timeout: z.number().optional().describe('Seconds to wait before giving up (default 10, max 60)'),
-      screenshot: z.boolean().optional().describe('If true, return a screenshot once the condition is met (default false)'),
+      ...treeParams(),
     },
     async (args, { authInfo }) => {
       const { deviceId } = args;
@@ -593,10 +611,10 @@ function createPhoneRemoteServer() {
           last = t;
           if (treeMatches(t, args) === want) {
             const secs = ((Date.now() - started) / 1000).toFixed(1);
-            return maybeScreenshot(
+            return withTree(
               authInfo.userId, deviceId,
               textResult(`${what} ${want ? 'appeared' : 'disappeared'} after ${secs}s.`),
-              args.screenshot
+              args
             );
           }
         } catch (_) {}
@@ -752,15 +770,15 @@ function createPhoneRemoteServer() {
   // 8. open_url
   tool(
     'open_url',
-    'Open a URL or app deep link on the phone (https://…, tel:, mailto:, geo:, or an app scheme like whatsapp://). Often the most reliable way to get somewhere: a deep link jumps straight to the target screen instead of tapping through several, so it cannot mis-tap. Prefer it over open_app + navigation when a link for the destination exists. When two apps accept the same link, set package to choose one (wa.me in WhatsApp Business: com.whatsapp.w4b).',
+    'Open a URL or app deep link on the phone (https://…, tel:, mailto:, geo:, or an app scheme like whatsapp://). Often the most reliable way to get somewhere: a deep link jumps straight to the target screen instead of tapping through several, so it cannot mis-tap. Prefer it over open_app + navigation when a link for the destination exists. When two apps accept the same link, set package to choose one (wa.me in WhatsApp Business: com.whatsapp.w4b). The reply includes the new screen as a UI tree (filter narrows it); keep navigating with get_ui_tree, not screenshots.',
     {
       deviceId: z.string().describe('Device id from list_devices'),
       url: z.string().describe('The URL or deep link to open'),
       package: z.string().regex(/^[A-Za-z]\w*(\.\w+)+$/, 'Not a package name').optional()
         .describe('Exact package of the app that must open the link, e.g. com.whatsapp.w4b. Omit to let the phone choose.'),
-      screenshot: z.boolean().optional().describe('If true, return a screenshot after opening (default true)'),
+      ...treeParams(true),
     },
-    async ({ deviceId, url, package: pkg, screenshot }, { authInfo }) => {
+    async ({ deviceId, url, package: pkg, tree, filter }, { authInfo }) => {
       if (!url) return textResult('A url is required.', true);
       if (!signaling.presence.isOnline(authInfo.userId, deviceId)) return offline();
       if (!signaling.deviceSupports(authInfo.userId, deviceId, 'open_url')) {
@@ -774,7 +792,7 @@ function createPhoneRemoteServer() {
       try {
         const r = await signaling.requestFromPhone(authInfo.userId, deviceId, (id) => ({ type: 'open_url', id, url, ...(pkg && { package: pkg }) }), 12000, 'open_url');
         if (!r.ok) return textResult(r.error || 'Could not open the URL.', true);
-        return maybeScreenshot(authInfo.userId, deviceId, textResult(pkg ? `Opened ${url} in ${pkg}` : `Opened ${url}`), screenshot !== false);
+        return withTree(authInfo.userId, deviceId, textResult(pkg ? `Opened ${url} in ${pkg}` : `Opened ${url}`), { tree, filter }, true);
       } catch (e) {
         return textResult(e.message, true);
       }
@@ -877,7 +895,7 @@ function createPhoneRemoteServer() {
         } catch { /* keep polling */ }
       }
       if (!button) {
-        return textResult(`Opened the uninstall prompt for ${label}, but could not find its OK button${lastPkg ? ` (foreground: ${lastPkg})` : ''}. The phone may be locked. Take a screenshot to check.`, true);
+        return textResult(`Opened the uninstall prompt for ${label}, but could not find its OK button${lastPkg ? ` (foreground: ${lastPkg})` : ''}. The phone may be locked. Check with get_ui_tree.`, true);
       }
       const tap = await runControl(userId, deviceId, { type: 'control', action: 'tap', x: button.x, y: button.y });
       if (tap.err) return tap.err;
@@ -891,7 +909,7 @@ function createPhoneRemoteServer() {
           if (!(l.apps || []).some((a) => a.package === pkg)) return textResult(`Uninstalled ${label}.`);
         } catch { /* keep checking */ }
       }
-      return textResult(`Tapped OK to uninstall ${label}, but it still shows as installed after 15s. Take a screenshot to check.`, true);
+      return textResult(`Tapped OK to uninstall ${label}, but it still shows as installed after 15s. Check with get_ui_tree.`, true);
     }
   );
 
@@ -1055,7 +1073,7 @@ function createPhoneRemoteServer() {
       const reCache = withLabels(SETTINGS_CLEAR_CACHE, L.clearCache);
       const reData = withLabels(SETTINGS_CLEAR_DATA, L.clearData);
       const reConfirm = withLabels(SETTINGS_CONFIRM, L.ok);
-      const stuck = (step) => textResult(`Opened App info for ${label} but could not find "${step}". Take a screenshot to see the screen and finish by hand (tap, get_ui_tree).`, true);
+      const stuck = (step) => textResult(`Opened App info for ${label} but could not find "${step}". Read the screen with get_ui_tree and finish by hand (tap).`, true);
       // Both App info and its Storage page show the app's name. Requiring it
       // (exact, so "WhatsApp" never matches "WhatsApp Business") makes sure
       // every tap below lands on THIS app's page.
@@ -1281,17 +1299,17 @@ function createPhoneRemoteServer() {
   // 11. tap
   tool(
     'tap',
-    'Tap the screen at a point. Coordinates are normalized 0.0-1.0 (fraction of screen width/height), not pixels — e.g. x=0.5, y=0.5 is the center. Set screenshot:true to get a fresh screenshot back after the tap so you can see the result in one call.',
+    'Tap the screen at a point. Coordinates are normalized 0.0-1.0 (fraction of screen width/height), not pixels — e.g. x=0.5, y=0.5 is the center. Take x/y from get_ui_tree, not from a screenshot. Pass filter (or tree:true) to get the resulting screen back in the same call.',
     {
       deviceId: z.string(),
       x: z.number().min(0).max(1).describe('Horizontal position, 0 = left edge, 1 = right edge'),
       y: z.number().min(0).max(1).describe('Vertical position, 0 = top edge, 1 = bottom edge'),
-      screenshot: z.boolean().optional().describe('If true, return a fresh screenshot of the screen after tapping (default false).'),
+      ...treeParams(),
     },
-    async ({ deviceId, x, y, screenshot }, { authInfo }) => {
+    async ({ deviceId, x, y, tree, filter }, { authInfo }) => {
       const r = await runControl(authInfo.userId, deviceId, { type: 'control', action: 'tap', x, y });
       if (r.err) return r.err;
-      return maybeScreenshot(authInfo.userId, deviceId, textResult(`Tapped (${x}, ${y}).${r.note}`), screenshot);
+      return withTree(authInfo.userId, deviceId, textResult(`Tapped (${x}, ${y}).${r.note}`), { tree, filter });
     }
   );
 
@@ -1304,16 +1322,16 @@ function createPhoneRemoteServer() {
       x: z.number().min(0).max(1),
       y: z.number().min(0).max(1),
       ms: z.number().int().min(400).max(3000).optional().describe('Hold duration in ms (default 700)'),
-      screenshot: z.boolean().optional().describe('Return a fresh screenshot afterwards (default false)'),
+      ...treeParams(),
     },
-    async ({ deviceId, x, y, ms, screenshot }, { authInfo }) => {
+    async ({ deviceId, x, y, ms, tree, filter }, { authInfo }) => {
       const holdMs = clamp(ms ?? 700, 400, 3000);
       const r = await runControl(authInfo.userId, deviceId, {
         type: 'control', action: 'swipe',
         x1: x, y1: y, x2: clamp(x + 0.002, 0, 1), y2: clamp(y + 0.002, 0, 1), ms: holdMs,
       }, holdMs + 5000);
       if (r.err) return r.err;
-      return maybeScreenshot(authInfo.userId, deviceId, textResult(`Long-pressed (${x}, ${y}) for ${holdMs}ms.${r.note}`), screenshot);
+      return withTree(authInfo.userId, deviceId, textResult(`Long-pressed (${x}, ${y}) for ${holdMs}ms.${r.note}`), { tree, filter });
     }
   );
 
@@ -1328,15 +1346,15 @@ function createPhoneRemoteServer() {
       x2: z.number().min(0).max(1),
       y2: z.number().min(0).max(1),
       ms: z.number().int().min(50).max(5000).optional().describe('Swipe duration in milliseconds (default 300)'),
-      screenshot: z.boolean().optional().describe('Return a fresh screenshot afterwards (default false)'),
+      ...treeParams(),
     },
-    async ({ deviceId, x1, y1, x2, y2, ms, screenshot }, { authInfo }) => {
+    async ({ deviceId, x1, y1, x2, y2, ms, tree, filter }, { authInfo }) => {
       const durationMs = ms || 300;
       const r = await runControl(authInfo.userId, deviceId, {
         type: 'control', action: 'swipe', x1, y1, x2, y2, ms: durationMs,
       }, durationMs + 5000);
       if (r.err) return r.err;
-      return maybeScreenshot(authInfo.userId, deviceId, textResult(`Swiped (${x1}, ${y1}) → (${x2}, ${y2}).${r.note}`), screenshot);
+      return withTree(authInfo.userId, deviceId, textResult(`Swiped (${x1}, ${y1}) → (${x2}, ${y2}).${r.note}`), { tree, filter });
     }
   );
 
@@ -1348,14 +1366,14 @@ function createPhoneRemoteServer() {
       deviceId: z.string(),
       direction: z.enum(['up', 'down', 'left', 'right']),
       amount: z.number().min(0.1).max(0.9).optional().describe('Fraction of the screen to travel (default 0.6). Larger = scrolls further.'),
-      screenshot: z.boolean().optional().describe('Return a fresh screenshot afterwards (default false)'),
+      ...treeParams(),
     },
-    async ({ deviceId, direction, amount, screenshot }, { authInfo }) => {
+    async ({ deviceId, direction, amount, tree, filter }, { authInfo }) => {
       const g = scrollGesture(direction, amount);
       if (!g) return textResult('direction must be up, down, left, or right.', true);
       const r = await runControl(authInfo.userId, deviceId, { type: 'control', action: 'swipe', ...g, ms: 260 });
       if (r.err) return r.err;
-      return maybeScreenshot(authInfo.userId, deviceId, textResult(`Scrolled ${direction}.${r.note}`), screenshot);
+      return withTree(authInfo.userId, deviceId, textResult(`Scrolled ${direction}.${r.note}`), { tree, filter });
     }
   );
 
@@ -1478,11 +1496,11 @@ function createPhoneRemoteServer() {
       text: z.string(),
       method: z.enum(['set', 'paste']).optional().describe('"set" (default) writes directly; "paste" goes through the clipboard.'),
       // Clients with a tool list cached from before this option existed send it as "true"/"false".
-      replace: z.preprocess((v) => (v === 'true' ? true : v === 'false' ? false : v), z.boolean().optional()).describe('Overwrite the whole box instead of inserting (default false).'),
+      replace: z.preprocess(asBool, z.boolean().optional()).describe('Overwrite the whole box instead of inserting (default false).'),
       submit: z.boolean().optional().describe('Press Enter after typing, e.g. to execute a search (default false)'),
-      screenshot: z.boolean().optional().describe('Return a fresh screenshot afterwards (default false)'),
+      ...treeParams(),
     },
-    async ({ deviceId, text, method, replace, submit, screenshot }, { authInfo }) => {
+    async ({ deviceId, text, method, replace, submit, tree, filter }, { authInfo }) => {
       const paste = method === 'paste';
       if (paste && !signaling.deviceSupports(authInfo.userId, deviceId, 'paste')) {
         return textResult('This phone build does not support paste-typing — update the app, or call type_text without method:"paste".', true);
@@ -1500,7 +1518,7 @@ function createPhoneRemoteServer() {
         const enter = await runControl(authInfo.userId, deviceId, { type: 'control', action: 'keyevent', keycode: 'KEYCODE_ENTER' });
         submitted = enter.err ? ' (but Enter was not accepted — the text is typed but not submitted)' : ' and submitted';
       }
-      return maybeScreenshot(authInfo.userId, deviceId, textResult(`Text ${replace ? 'replaced' : paste ? 'pasted' : 'typed'}${submitted}.${r.note}`), screenshot);
+      return withTree(authInfo.userId, deviceId, textResult(`Text ${replace ? 'replaced' : paste ? 'pasted' : 'typed'}${submitted}.${r.note}`), { tree, filter });
     }
   );
 
@@ -1511,28 +1529,28 @@ function createPhoneRemoteServer() {
     {
       deviceId: z.string(),
       key: z.enum(['back', 'home', 'recents', 'enter', 'delete', 'notifications', 'quick_settings', 'lock', 'volume_up', 'volume_down']),
-      screenshot: z.boolean().optional().describe('Return a fresh screenshot afterwards (default false)'),
+      ...treeParams(),
     },
-    async ({ deviceId, key, screenshot }, { authInfo }) => {
+    async ({ deviceId, key, tree, filter }, { authInfo }) => {
       const keycode = KEY_MAP[key];
       if (!keycode) return textResult(`key must be one of: ${KEY_NAMES.join(', ')}.`, true);
       const r = await runControl(authInfo.userId, deviceId, { type: 'control', action: 'keyevent', keycode });
       if (r.err) return r.err;
-      return maybeScreenshot(authInfo.userId, deviceId, textResult(`Pressed ${key}.${r.note}`), screenshot);
+      return withTree(authInfo.userId, deviceId, textResult(`Pressed ${key}.${r.note}`), { tree, filter });
     }
   );
 
   // 17. open_app
   tool(
     'open_app',
-    'Open an app on the device by name (e.g. "YouTube", "Settings", "WhatsApp") — matched against installed apps by label — or by exact package name. This is the fastest way to launch an app; prefer it over hunting through the app drawer.',
+    'Open an app on the device by name (e.g. "YouTube", "Settings", "WhatsApp") — matched against installed apps by label — or by exact package name. This is the fastest way to launch an app; prefer it over hunting through the app drawer. The reply includes the new screen as a UI tree (filter narrows it); keep navigating with get_ui_tree, not screenshots.',
     {
       deviceId: z.string(),
       name: z.string().optional().describe('App name to search for, e.g. "YouTube". Case-insensitive, matches partial names.'),
       package: z.string().optional().describe('Exact package name (e.g. com.google.android.youtube), if you know it — overrides name.'),
-      screenshot: z.boolean().optional().describe('Return a screenshot after launching (default true)'),
+      ...treeParams(true),
     },
-    async ({ deviceId, name, package: pkg, screenshot }, { authInfo }) => {
+    async ({ deviceId, name, package: pkg, tree, filter }, { authInfo }) => {
       if (!name && !pkg) return textResult('Provide an app name or package.', true);
       if (!signaling.presence.isOnline(authInfo.userId, deviceId)) return offline();
       try {
@@ -1541,7 +1559,7 @@ function createPhoneRemoteServer() {
         }));
         if (!reply.ok) return textResult(reply.error || 'Could not open the app.', true);
         const base = textResult(`Opened ${reply.launched} (${reply.package}).`);
-        return maybeScreenshot(authInfo.userId, deviceId, base, screenshot !== false);
+        return withTree(authInfo.userId, deviceId, base, { tree, filter }, true);
       } catch (e) {
         return textResult(e.message, true);
       }
@@ -1551,18 +1569,18 @@ function createPhoneRemoteServer() {
   // 18. open_app_drawer
   tool(
     'open_app_drawer',
-    'Go to the home screen and open the app drawer (swipe up from the bottom), where the app search bar lives. Follow with take_screenshot, then tap the search bar and type an app name to find and open any app.',
+    'Go to the home screen and open the app drawer (swipe up from the bottom), where the app search bar lives. The reply includes the drawer\'s UI tree: tap the search bar and type an app name to find and open any app.',
     {
       deviceId: z.string(),
-      screenshot: z.boolean().optional().describe('Return a fresh screenshot afterwards (default true)'),
+      ...treeParams(true),
     },
-    async ({ deviceId, screenshot }, { authInfo }) => {
+    async ({ deviceId, tree, filter }, { authInfo }) => {
       const home = await runControl(authInfo.userId, deviceId, { type: 'control', action: 'keyevent', keycode: 'KEYCODE_HOME' });
       if (home.err) return home.err;
       await sleep(400);
       const up = await runControl(authInfo.userId, deviceId, { type: 'control', action: 'swipe', x1: 0.5, y1: 0.92, x2: 0.5, y2: 0.25, ms: 250 });
       if (up.err) return up.err;
-      return maybeScreenshot(authInfo.userId, deviceId, textResult(`Opened the app drawer. Tap the search bar and type an app name to find it.${up.note}`), screenshot !== false);
+      return withTree(authInfo.userId, deviceId, textResult(`Opened the app drawer. Tap the search bar and type an app name to find it.${up.note}`), { tree, filter }, true);
     }
   );
 
@@ -1573,13 +1591,13 @@ function createPhoneRemoteServer() {
     {
       deviceId: z.string(),
       seconds: z.number().min(0.2).max(15).optional().describe('How long to wait (default 1.5)'),
-      screenshot: z.boolean().optional().describe('Return a screenshot after waiting (default false)'),
+      ...treeParams(),
     },
-    async ({ deviceId, seconds, screenshot }, { authInfo }) => {
+    async ({ deviceId, seconds, tree, filter }, { authInfo }) => {
       if (!signaling.presence.isOnline(authInfo.userId, deviceId)) return offline();
       const secs = clamp(seconds ?? 1.5, 0.2, 15);
       await sleep(secs * 1000);
-      return maybeScreenshot(authInfo.userId, deviceId, textResult(`Waited ${secs}s.`), screenshot);
+      return withTree(authInfo.userId, deviceId, textResult(`Waited ${secs}s.`), { tree, filter });
     }
   );
 

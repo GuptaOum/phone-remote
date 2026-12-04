@@ -16,13 +16,13 @@ Every action performed on the phone MUST use one of these standard MCP tools. Ne
 | **`wait_for`** | `deviceId`, `text`, `id`, `app`, `gone`, `timeout` | Matched node or timeout error | **Primary Sync Tool**. Wait reactively for a screen/button to appear without static sleep loops. |
 | **`list_apps`** | `deviceId`, `filter` (optional) | Array of installed apps + packages | Find installed apps and package identifiers. |
 | **`take_screenshot`** | `deviceId`, `hd` (bool) | JPEG image (~700 tokens; `hd` ~1,500) | Use ONLY when visual verification (photo/media rendering) is strictly required. `hd:true` only for small print. |
-| **`tap`** | `deviceId`, `x`, `y` | Tap confirmation | Normalized coordinates `(0.0 – 1.0)`. Always obtain coordinates from `get_ui_tree`. |
+| **`tap`** | `deviceId`, `x`, `y`, `tree`, `filter` | Tap confirmation, plus the UI tree if asked | Normalized coordinates `(0.0 – 1.0)`. Always obtain coordinates from `get_ui_tree`. |
 | **`long_press`** | `deviceId`, `x`, `y`, `ms=700` | Gesture confirmation | For context menus, multi-select, or message actions. |
 | **`swipe`** | `deviceId`, `x1`, `y1`, `x2`, `y2`, `ms=300` | Gesture confirmation | For swiping carousels, notification shade, or custom drag gestures. |
 | **`scroll`** | `deviceId`, `direction` (`up`/`down`/`left`/`right`), `amount=0.6` | Scroll confirmation | For scrolling through feeds, contact lists, and settings. |
 | **`type_text`** | `deviceId`, `text`, `method` (`"set"` or `"paste"`), `replace` (bool), `submit` (bool) | Text injection status | Use `method="paste"` for WhatsApp and fields with existing hints. Use `submit=true` for search execution. Text is inserted at the cursor; pass `replace=true` to overwrite everything in the box (see Rule 7). |
 | **`press_key`** | `deviceId`, `key` (`"back"`, `"home"`, `"recents"`, `"lock"`) | Key event status | Dismiss keyboard/modals (`"back"`), return to launcher (`"home"`). |
-| **`open_app`** | `deviceId`, `package`, `name` | Launch status | Instant direct launch by package name in 1 single tool call. |
+| **`open_app`** | `deviceId`, `package`, `name`, `tree=true`, `filter` | Launch status + new screen's UI tree | Instant direct launch by package name in 1 single tool call. Action tools never return images; other actions (`tap`, `scroll`, `type_text`, `press_key`, `wait_for`...) return the tree only with `filter` or `tree=true`. |
 | **`open_settings`** | `deviceId`, `page`, `package` (for app pages) | Open status | Jump straight to a Settings page (wifi, bluetooth, app_info, storage, accessibility...). Prefer over `android.settings.*` URLs. |
 | **`open_file`** | `deviceId`, `path`, `package` (optional) | Open status | Open a file in its default app, or a folder in the system Files app. |
 | **`find_unused_apps`** | `deviceId`, `days=30`, `minSizeMB` | Unused apps, biggest first | Best candidates for freeing storage. Read-only. |
@@ -30,7 +30,7 @@ Every action performed on the phone MUST use one of these standard MCP tools. Ne
 | **`uninstall_app`** | `deviceId`, `package`, `confirm=true` | Uninstall status | PERMANENT. Only when the user explicitly asked for that app. |
 | **`collect_list`** | `deviceId`, `fromTop=true`, `maxScrolls=60`, `amount=0.4`, `descriptions`, `keepRepeated` | Numbered rows, one per list item | Scrolls a list to the end, stitches the screens, removes bars (including a title bar that only shows after scrolling) and repeated labels. Replaces manual scroll + get_ui_tree loops. Text only. Built for speed: one call runs at most ~45 s; if the header says the end was not reached, call again with `fromTop:false` to read the rest. A few rows can repeat (where screens did not line up, and at the seam between calls), so drop duplicates yourself. |
 | **`open_app_drawer`**| `deviceId` | Drawer status | Opens launcher app drawer (fallback only). |
-| **`open_url`** | `deviceId`, `url` | Intent dispatch status | **Fastest Navigation Method**. Bypasses multiple UI steps via Android Deep Links. |
+| **`open_url`** | `deviceId`, `url`, `package`, `tree=true`, `filter` | Intent dispatch status + new screen's UI tree | **Fastest Navigation Method**. Bypasses multiple UI steps via Android Deep Links. |
 | **`wait`** | `deviceId`, `seconds=1.5` | Sleep status | Use sparingly for animations where `wait_for` cannot match a specific node. |
 | **`ring`** | `deviceId` | Ring status | Rings device at maximum volume (find my phone). |
 | **`flash_light`** | `deviceId`, `count=3` | Strobe status | Blinks rear camera LED flashlight. |

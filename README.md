@@ -156,7 +156,9 @@ does not burn through tokens. Here is what we filter and trim:
   only the elements it needs (for example just the "Send" button), and empty
   layout containers and duplicate labels are dropped.
 - **Screenshots are a last resort.** They come back small by default, with a
-  larger size only when fine print has to be read.
+  larger size only when fine print has to be read. Actions never send one
+  back: opening an app or link replies with the new screen as text, and a tap
+  can do the same in one call.
 - **File and app lists are trimmed.** `list_files` and `list_apps` return
   compact rows, with `filter`, `sort` and `offset` so the agent searches
   instead of dumping a whole folder.

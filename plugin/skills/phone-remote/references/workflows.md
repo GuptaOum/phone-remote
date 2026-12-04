@@ -23,7 +23,7 @@ The gallery package differs by brand: find it with `list_apps(filter="gallery")`
    it. Some galleries call it "Set as" or "Use as" → Wallpaper.
 4. Tap Apply if shown, then pick Home, Lock, or both
    (`get_ui_tree(filter:"lock")`).
-5. `press_key("home", screenshot:true)` to confirm.
+5. `press_key("home")`.
 Use `list_files(path=...)` first if you don't know the exact name. To just
 tell the user what's in a folder, `list_files` alone is enough; no need to open
 anything on screen.

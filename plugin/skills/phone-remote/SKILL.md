@@ -62,8 +62,12 @@ screen reader: look, act, confirm.
    `get_foreground_app` that the thing actually happened before telling the
    user it did.
 
-Keep screenshots off on intermediate steps (`screenshot:false`); take at most
-one at the end if the user would benefit from seeing the result.
+Action tools never return images. `open_app`, `open_url` and
+`open_app_drawer` reply with the new screen's UI tree (pass `filter` to narrow
+it, `tree:false` when you don't need it). `tap`, `scroll`, `type_text`,
+`press_key`, `wait_for` and the rest return it only when you pass `filter` or
+`tree:true`, which saves a separate read. Call `take_screenshot` at most once
+at the end if the user would benefit from seeing the result.
 
 ## Token economy
 
@@ -79,8 +83,9 @@ calls that still let you confirm the result.
   After one filtered read, tap the same x/y again for the next message in
   the same chat while the keyboard stays open. Read again only when the
   screen changed (app switched, keyboard closed, a tap did nothing).
-- **Skip screenshots** unless the tree can't explain the screen. Leave
-  `screenshot:false` on intermediate steps.
+- **Skip screenshots** unless the tree can't explain the screen.
+- **Act and read in one call**: `tap(x, y, filter:"Cart")`. Inside a chat or
+  feed, give `open_app` / `open_url` a `filter` too, or `tree:false`.
 - **One call when one call exists.** `set_volume(level)` sets an exact
   volume and reports the real level; don't press volume keys. Use
   `open_settings`, `open_file` and deep links instead of walking menus.
