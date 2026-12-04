@@ -277,7 +277,7 @@ class ConnectionForegroundService : Service() {
                                     // builds omit it and keep the fire-and-forget path.
                                     put("caps", org.json.JSONArray(listOf(
                                         "control_ack", "device_status", "ui_tree",
-                                        "list_apps", "open_url", "notifications", "paste", "uninstall_app", "app_sizes", "app_settings", "app_usage", "open_settings", "open_file", "clipboard", "set_clipboard", "replace_text", "set_volume",
+                                        "list_apps", "open_url", "open_url_package", "notifications", "paste", "uninstall_app", "app_sizes", "app_settings", "app_usage", "open_settings", "open_file", "clipboard", "set_clipboard", "replace_text", "set_volume",
                                         "frame_ack", "webrtc_screen", "webrtc_camera",
                                         "file_media",
                                     )))
@@ -1701,8 +1701,15 @@ class ConnectionForegroundService : Service() {
             if (scheme.isNullOrEmpty()) { fail("URL has no scheme (try https://…)"); return }
             if (scheme in blockedUrlSchemes) { fail("Scheme \"$scheme\" is not allowed"); return }
             val intent = Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            // Optional target app, for links two apps share (wa.me opens in
+            // WhatsApp or WhatsApp Business).
+            val pkg = json.optString("package").trim()
+            if (pkg.isNotEmpty()) intent.setPackage(pkg)
             if (packageManager.resolveActivity(intent, 0) == null) {
-                fail("No installed app can open \"$scheme\" links")
+                fail(
+                    if (pkg.isEmpty()) "No installed app can open \"$scheme\" links"
+                    else "$pkg is not installed or cannot open this link"
+                )
                 return
             }
             // Same rationale as handleOpenApp: the accessibility service context

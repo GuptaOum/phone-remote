@@ -752,22 +752,29 @@ function createPhoneRemoteServer() {
   // 8. open_url
   tool(
     'open_url',
-    'Open a URL or app deep link on the phone (https://…, tel:, mailto:, geo:, or an app scheme like whatsapp://). Often the most reliable way to get somewhere: a deep link jumps straight to the target screen instead of tapping through several, so it cannot mis-tap. Prefer it over open_app + navigation when a link for the destination exists.',
+    'Open a URL or app deep link on the phone (https://…, tel:, mailto:, geo:, or an app scheme like whatsapp://). Often the most reliable way to get somewhere: a deep link jumps straight to the target screen instead of tapping through several, so it cannot mis-tap. Prefer it over open_app + navigation when a link for the destination exists. When two apps accept the same link, set package to choose one (wa.me in WhatsApp Business: com.whatsapp.w4b).',
     {
       deviceId: z.string().describe('Device id from list_devices'),
       url: z.string().describe('The URL or deep link to open'),
+      package: z.string().regex(/^[A-Za-z]\w*(\.\w+)+$/, 'Not a package name').optional()
+        .describe('Exact package of the app that must open the link, e.g. com.whatsapp.w4b. Omit to let the phone choose.'),
       screenshot: z.boolean().optional().describe('If true, return a screenshot after opening (default true)'),
     },
-    async ({ deviceId, url, screenshot }, { authInfo }) => {
+    async ({ deviceId, url, package: pkg, screenshot }, { authInfo }) => {
       if (!url) return textResult('A url is required.', true);
       if (!signaling.presence.isOnline(authInfo.userId, deviceId)) return offline();
       if (!signaling.deviceSupports(authInfo.userId, deviceId, 'open_url')) {
         return textResult('This phone build cannot open URLs — update the app.', true);
       }
+      // An older app ignores `package` and opens whatever the phone defaults to,
+      // which for a message link means the wrong account. Refuse instead.
+      if (pkg && !signaling.deviceSupports(authInfo.userId, deviceId, 'open_url_package')) {
+        return textResult('This phone build cannot choose which app opens a link — update the app, or omit package.', true);
+      }
       try {
-        const r = await signaling.requestFromPhone(authInfo.userId, deviceId, (id) => ({ type: 'open_url', id, url }), 12000, 'open_url');
+        const r = await signaling.requestFromPhone(authInfo.userId, deviceId, (id) => ({ type: 'open_url', id, url, ...(pkg && { package: pkg }) }), 12000, 'open_url');
         if (!r.ok) return textResult(r.error || 'Could not open the URL.', true);
-        return maybeScreenshot(authInfo.userId, deviceId, textResult(`Opened ${url}`), screenshot !== false);
+        return maybeScreenshot(authInfo.userId, deviceId, textResult(pkg ? `Opened ${url} in ${pkg}` : `Opened ${url}`), screenshot !== false);
       } catch (e) {
         return textResult(e.message, true);
       }

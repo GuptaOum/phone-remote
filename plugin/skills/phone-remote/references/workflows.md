@@ -41,8 +41,14 @@ anything on screen.
    Send (`desc:"Send"`).
 5. `get_ui_tree(filter:"<first words of message>")` to confirm it's in the chat.
 
-Same pattern for WhatsApp Business (`com.whatsapp.w4b`), SMS (`sms:` link) and
-email (`mailto:` link). Never send without the user's go-ahead.
+Same pattern for WhatsApp Business, SMS (`sms:` link) and email (`mailto:`
+link). Never send without the user's go-ahead.
+
+**WhatsApp Business** takes the same `wa.me` link, so the phone may open the
+other app. Pass `package`: `open_url(url, package:"com.whatsapp.w4b")` (or
+`"com.whatsapp"` for regular WhatsApp), and check `get_foreground_app` before
+Send. If the phone app is too old for `package`, open the app by package and
+search for the chat instead.
 
 **Several messages to the same chat (cheap path).** Do steps 1-2 once, and
 read the message box and Send positions once with

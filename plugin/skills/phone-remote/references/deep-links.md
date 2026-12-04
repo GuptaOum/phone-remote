@@ -12,6 +12,7 @@ URLs, and for files/folders use `open_file(path)`.
 | Goal | Link |
 |---|---|
 | WhatsApp chat (+ draft) | `https://wa.me/<number>?text=<text>` |
+| WhatsApp Business chat (+ draft) | same link, with `package:"com.whatsapp.w4b"` |
 | Telegram user/channel | `tg://resolve?domain=<username>` |
 | Telegram post | `https://t.me/<channel>/<post_id>` |
 | Instagram profile | `instagram://user?username=<username>` |
