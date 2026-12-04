@@ -25,6 +25,7 @@ Every action performed on the phone MUST use one of these standard MCP tools. Ne
 | **`open_app`** | `deviceId`, `package`, `name`, `tree=true`, `filter` | Launch status + new screen's UI tree | Instant direct launch by package name in 1 single tool call. Action tools never return images; other actions (`tap`, `scroll`, `type_text`, `press_key`, `wait_for`...) return the tree only with `filter` or `tree=true`. |
 | **`open_settings`** | `deviceId`, `page`, `package` (for app pages) | Open status | Jump straight to a Settings page (wifi, bluetooth, app_info, storage, accessibility...). Prefer over `android.settings.*` URLs. |
 | **`open_file`** | `deviceId`, `path`, `package` (optional) | Open status | Open a file in its default app, or a folder in the system Files app. |
+| **`share_file`** | `deviceId`, `path`, `package`, `phone` (WhatsApp, optional), `tree=true`, `filter` | Share status + new screen's UI tree | Puts exactly that file into an app (photo or PDF into a chat) with no gallery browsing. Sends nothing: check the recipient, then tap Send. |
 | **`find_unused_apps`** | `deviceId`, `days=30`, `minSizeMB` | Unused apps, biggest first | Best candidates for freeing storage. Read-only. |
 | **`clear_app_storage`** | `deviceId`, `package`, `what` (`cache`/`data`/`both`) | Size before/after | Cache is harmless; data wipes the app. Only for the app the user named. |
 | **`uninstall_app`** | `deviceId`, `package`, `confirm=true` | Uninstall status | PERMANENT. Only when the user explicitly asked for that app. |

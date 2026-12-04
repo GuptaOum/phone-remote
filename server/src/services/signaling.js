@@ -1100,6 +1100,7 @@ function setupSignaling(wss, app) {
         case 'open_app_settings_result':
         case 'open_settings_result':
         case 'open_file_result':
+        case 'share_file_result':
         case 'clipboard_result':
         case 'set_clipboard_result':
         case 'set_volume_result':

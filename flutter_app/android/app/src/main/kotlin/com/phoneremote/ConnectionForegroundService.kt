@@ -277,7 +277,7 @@ class ConnectionForegroundService : Service() {
                                     // builds omit it and keep the fire-and-forget path.
                                     put("caps", org.json.JSONArray(listOf(
                                         "control_ack", "device_status", "ui_tree",
-                                        "list_apps", "open_url", "open_url_package", "notifications", "paste", "uninstall_app", "app_sizes", "app_settings", "app_usage", "open_settings", "open_file", "clipboard", "set_clipboard", "replace_text", "set_volume",
+                                        "list_apps", "open_url", "open_url_package", "notifications", "paste", "uninstall_app", "app_sizes", "app_settings", "app_usage", "open_settings", "open_file", "share_file", "clipboard","set_clipboard", "replace_text", "set_volume",
                                         "frame_ack", "webrtc_screen", "webrtc_camera",
                                         "file_media",
                                     )))
@@ -411,6 +411,10 @@ class ConnectionForegroundService : Service() {
                             }
                             "open_file" -> {
                                 handleOpenFile(json)
+                                return@post
+                            }
+                            "share_file" -> {
+                                handleShareFile(json)
                                 return@post
                             }
                             "open_app_settings" -> {
@@ -1538,6 +1542,69 @@ class ConnectionForegroundService : Service() {
             }
         } catch (e: Exception) {
             reply(false) { put("error", e.message ?: "scan failed") }
+        }
+    }
+
+    /**
+     * share_file: hands one file to `package` through Android's Share action,
+     * so a chat attachment needs no gallery browsing. It sends nothing: the
+     * app shows its contact picker or a preview, and Send is still a tap.
+     * `phone` (digits with country code) is WhatsApp's unofficial "jid" extra,
+     * which opens that chat; if ignored, the contact picker appears instead.
+     */
+    private fun handleShareFile(json: JSONObject) {
+        val id = json.optString("id")
+        if (id.isEmpty()) return
+        val reply = { ok: Boolean, extra: JSONObject.() -> Unit ->
+            send(JSONObject().apply {
+                put("type", "share_file_result"); put("id", id); put("ok", ok); extra()
+            }.toString())
+        }
+        val fail = { msg: String -> reply(false) { put("error", msg) } }
+        val pkg = json.optString("package").trim()
+        if (pkg.isEmpty()) { fail("No app was named to share with"); return }
+        val f = confinedFile(json.optString("path").trim())
+            ?: run { fail("Path is outside shared storage ($phoneBase)"); return }
+        if (!f.isFile) { fail("No file exists at ${f.path}"); return }
+        val number = json.optString("phone").filter { it.isDigit() }
+        val ext = f.extension.lowercase()
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+        try {
+            android.media.MediaScannerConnection.scanFile(applicationContext, arrayOf(f.path), arrayOf(mime)) { _, uri ->
+                if (uri == null) {
+                    fail("Android could not index ${f.name}, so no app can be given access to it")
+                    return@scanFile
+                }
+                val intent = Intent(Intent.ACTION_SEND)
+                    .setType(mime)
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .setPackage(pkg)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // The read grant travels with clipData.
+                intent.clipData = android.content.ClipData.newRawUri(f.name, uri)
+                if (number.isNotEmpty()) intent.putExtra("jid", "$number@s.whatsapp.net")
+                val ri = packageManager.resolveActivity(intent, 0)
+                if (ri == null) {
+                    fail("$pkg is not installed or does not accept this kind of file")
+                    return@scanFile
+                }
+                // Same rationale as handleOpenApp: the accessibility service
+                // context may start activities from the background.
+                val ctx: Context = RemoteAccessibilityService.instance ?: this
+                handler.post {
+                    try {
+                        try { ctx.startActivity(intent) } catch (_: Exception) { startActivity(intent) }
+                        reply(true) {
+                            put("path", f.path); put("mime", mime)
+                            put("app", ri.activityInfo?.packageName ?: pkg)
+                        }
+                    } catch (e: Exception) {
+                        fail(e.message ?: "Could not share the file")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            fail(e.message ?: "scan failed")
         }
     }
 

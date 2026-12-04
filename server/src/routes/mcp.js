@@ -25,7 +25,7 @@ const {
  * Auth: Multi-tenant JWT scoping passed via req.auth -> extra.authInfo.
  */
 
-const SERVER_VERSION = '2.2.0';
+const SERVER_VERSION = '2.3.0';
 
 // send_file caps
 const MAX_SEND_FILE_BYTES = 18 * 1024 * 1024;
@@ -386,6 +386,8 @@ const READ_ONLY_TOOLS = new Set([
 const DESTRUCTIVE_TOOLS = new Set(['uninstall_app', 'clear_app_storage', 'delete_file']);
 // Reach outside this server and the phone (arbitrary URLs).
 const OPEN_WORLD_TOOLS = new Set(['open_url', 'send_url']);
+// share_file's `phone` option is a WhatsApp feature.
+const WHATSAPP_PACKAGES = new Set(['com.whatsapp', 'com.whatsapp.w4b']);
 const TOOL_TITLES = {
   list_devices: 'List devices', get_location: 'Get location', get_device_status: 'Get device status',
   get_foreground_app: 'Get foreground app', get_ui_tree: 'Read screen (UI tree)', wait_for: 'Wait for screen element',
@@ -397,7 +399,7 @@ const TOOL_TITLES = {
   wait: 'Wait', ring: 'Ring phone', flash_light: 'Flash light', list_files: 'List phone files',
   get_file: 'Download file from phone', delete_file: 'Delete a file on the phone', send_local_file: 'Send local file to phone', send_file: 'Send file to phone',
   send_url: 'Send URL download to phone', open_settings: 'Open a Settings page',
-  open_file: 'Open a file or folder', get_clipboard: 'Read phone clipboard',
+  open_file: 'Open a file or folder', share_file: 'Share a file to an app', get_clipboard: 'Read phone clipboard',
   set_clipboard: 'Copy text to phone clipboard',
   set_volume: 'Set or read phone volume',
 };
@@ -764,6 +766,42 @@ function createPhoneRemoteServer() {
       return textResult(r.kind === 'folder'
         ? `Opened folder ${r.path} in ${r.app || 'the Files app'}.`
         : `Opened ${r.path} (${r.mime}) in ${r.app || 'its default app'}.`);
+    }
+  );
+
+  // 7d. share_file
+  tool(
+    'share_file',
+    'Give a file on the phone to an app through Android\'s Share action, e.g. to put a photo or PDF into a chat: exactly that file is attached, with no Attach menu or gallery browsing. It sends nothing: the app shows its contact picker or a preview, so check the recipient on screen, then tap Send. WhatsApp is com.whatsapp, WhatsApp Business com.whatsapp.w4b. For those two, phone tries to open that number\'s chat directly (unofficial; if the contact picker appears instead, pick the chat there). Paths are as for open_file; find them with list_files. The reply includes the new screen as a UI tree.',
+    {
+      deviceId: z.string().describe('Device id from list_devices'),
+      path: z.string().describe('File path, e.g. "DCIM/Camera/IMG_1.jpg"'),
+      package: z.string().regex(/^[A-Za-z]\w*(\.\w+)+$/, 'Not a package name').describe('Exact package of the app to share with (from list_apps)'),
+      phone: z.string().optional().describe('WhatsApp only: the recipient\'s number with country code, e.g. "919876543210"'),
+      ...treeParams(true),
+    },
+    async ({ deviceId, path, package: pkg, phone, tree, filter }, { authInfo }) => {
+      const userId = authInfo.userId;
+      if (!path || !String(path).trim()) return textResult('A file path is required (see list_files).', true);
+      const number = String(phone || '').replace(/[\s()+-]/g, '');
+      if (phone && !/^\d{8,15}$/.test(number)) return textResult('phone must be the number with its country code, digits only (8-15).', true);
+      if (phone && !WHATSAPP_PACKAGES.has(pkg)) return textResult('phone only works with WhatsApp (com.whatsapp) or WhatsApp Business (com.whatsapp.w4b). Omit it.', true);
+      if (!signaling.presence.isOnline(userId, deviceId)) return offline();
+      if (!signaling.deviceSupports(userId, deviceId, 'share_file')) {
+        return textResult('This phone build cannot share files — update the app.', true);
+      }
+      let r;
+      try {
+        r = await signaling.requestFromPhone(userId, deviceId,
+          (id) => ({ type: 'share_file', id, path: confineToBase(String(path).trim()), package: pkg, ...(number ? { phone: number } : {}) }),
+          15000, 'share_file');
+      } catch (e) {
+        return textResult(e.message, true);
+      }
+      if (!r.ok) return textResult(r.error || 'Could not share that file.', true);
+      return withTree(userId, deviceId,
+        textResult(`Shared ${r.path} with ${r.app || pkg}. Nothing has been sent yet: check the recipient on screen, then tap Send.`),
+        { tree, filter }, true);
     }
   );
 

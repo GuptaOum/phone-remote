@@ -61,21 +61,35 @@ every message on screen). Read positions again only if the keyboard closed
 or the app changed. When the user gives the text as "<text> to <name>", the
 text is what to send.
 
+## Send a file on the phone to someone on WhatsApp
+
+Use `share_file`: it attaches exactly that file, with no gallery browsing.
+
+1. Find the path with `list_files` (newest photo:
+   `list_files(path:"DCIM/Camera", sort:"newest", limit:3)`).
+2. `share_file(path, package:"com.whatsapp.w4b")` (or `"com.whatsapp"`). If
+   you know the number, add `phone:"<countrycode><number>"` to go straight to
+   that chat.
+3. If the contact picker shows: tap its search, type the name, tap the row,
+   then tap the arrow/Send to reach the preview.
+4. **Check the recipient's name on screen**, then tap Send. Confirm the
+   attachment appears in the chat.
+
 ## Send a file from the PC to someone on WhatsApp
 
 1. Put the file on the phone: `send_local_file(name, folder:"Download")` →
    send the file's raw bytes in an HTTP POST to the returned `upload_url`
    (any HTTP client works; the link is single-use and expires in 10 minutes).
    Small files can go inline with `send_file(data_base64=...)` (≤ 18 MB).
-2. Open the chat (recipe above).
-3. Tap Attach (`desc:"Attach"`) → Document.
-4. Stay inside WhatsApp's own file list. Tap its Search icon,
-   `type_text(<part of file name>, method:"paste")`, tap the matching row.
-   **Do not tap "Browse other docs"**: that opens the system picker
-   (`com.google.android.documentsui`), which ignores automated taps.
-5. Tap Send on the preview, then confirm the file name appears in the chat.
+2. `share_file` it, as above.
 
-For photos use Attach → Gallery instead of Document.
+Older phone app builds without `share_file`: open the chat, tap Attach
+(`desc:"Attach"`) → Gallery for photos, or Document. In Document, stay inside
+WhatsApp's own file list: tap its Search icon,
+`type_text(<part of file name>, method:"paste")`, tap the matching row.
+**Do not tap "Browse other docs"**: that opens the system picker
+(`com.google.android.documentsui`), which ignores automated taps. Tap Send on
+the preview, then confirm it appears in the chat.
 
 ## Get a file from the phone to the PC
 
