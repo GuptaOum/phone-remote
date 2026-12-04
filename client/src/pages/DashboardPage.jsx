@@ -151,7 +151,7 @@ export function DashboardPage() {
         .device-card:hover {
           border-color: var(--accent);
           transform: translateY(-2px);
-          box-shadow: 0 10px 30px rgba(99, 102, 241, 0.12);
+          box-shadow: 0 10px 30px rgba(255, 106, 31, 0.12);
         }
         .card-top {
           display: flex;
@@ -185,7 +185,7 @@ export function DashboardPage() {
           border: 1px solid rgba(34, 197, 94, 0.3);
         }
         .badge-offline {
-          background: rgba(107, 114, 128, 0.15);
+          background: rgba(152, 146, 136, 0.15);
           color: var(--muted);
           border: 1px solid var(--border);
         }

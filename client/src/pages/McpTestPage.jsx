@@ -218,8 +218,8 @@ export default function McpTestPage() {
           gap: 10px;
           color: var(--amber);
           font-size: 13px;
-          background: #f59e0b14;
-          border: 1px solid #f59e0b33;
+          background: #eab30814;
+          border: 1px solid #eab30833;
           border-radius: var(--radius);
           padding: 12px 16px;
           max-width: 680px;
@@ -235,15 +235,15 @@ export default function McpTestPage() {
         }
 
         .mcp-run-btn {
-          background: linear-gradient(135deg, var(--accent), #7c3aed);
+          background: var(--accent);
           border: none;
           border-radius: 8px;
-          color: #fff;
+          color: var(--on-accent);
           font-size: 13px;
           font-weight: 600;
           padding: 9px 20px;
           cursor: pointer;
-          box-shadow: 0 2px 10px #6366f130;
+          box-shadow: 0 2px 10px #ff6a1f30;
           transition: all 0.18s;
           display: inline-flex;
           align-items: center;
@@ -251,7 +251,7 @@ export default function McpTestPage() {
         }
         .mcp-run-btn:hover:not(:disabled) {
           filter: brightness(1.12);
-          box-shadow: 0 4px 16px #6366f144;
+          box-shadow: 0 4px 16px #ff6a1f44;
         }
         .mcp-run-btn:disabled {
           opacity: 0.5;
@@ -310,7 +310,7 @@ export default function McpTestPage() {
           color: var(--muted);
         }
         .mcp-row-icon.running {
-          background: #f59e0b22;
+          background: #eab30822;
           color: var(--amber);
         }
         .mcp-row-icon.pass {

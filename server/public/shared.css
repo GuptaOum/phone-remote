@@ -2,18 +2,19 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-  --bg:      #0a0c10;
-  --bg2:     #13151f;
-  --bg3:     #1a1d2e;
-  --border:  #252840;
-  --text:    #e2e8f0;
-  --muted:   #6b7280;
-  --accent:  #6366f1;
-  --accent2: #818cf8;
+  --bg:      #0e0d0b;
+  --bg2:     #171613;
+  --bg3:     #201e1a;
+  --border:  #34312b;
+  --text:    #ece9e3;
+  --muted:   #989288;
+  --accent:  #ff6a1f;
+  --accent2: #ff8f55;
+  --on-accent: #170800;
   --green:   #22c55e;
   --red:     #ef4444;
-  --amber:   #f59e0b;
-  --accent-glow: #6366f128;
+  --amber:   #eab308;
+  --accent-glow: #ff6a1f28;
   --shadow:  0 4px 24px rgba(0,0,0,.5);
   --radius:  10px;
   --ease:    cubic-bezier(.4,0,.2,1);
@@ -119,9 +120,9 @@ body {
 }
 .tab-btn:hover  { color: var(--text); background: rgba(255,255,255,.04); }
 .tab-btn.active {
-  background: linear-gradient(135deg, var(--accent), #7c3aed);
-  color: #fff;
-  box-shadow: 0 1px 8px #6366f14a, inset 0 1px 0 rgba(255,255,255,.1);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 1px 8px #ff6a1f4a, inset 0 1px 0 rgba(255,255,255,.1);
 }
 
 /* ── Main content area ───────────────────────────────────────────── */
@@ -143,8 +144,8 @@ body {
 }
 .btn:hover         { background: rgba(255,255,255,.05); border-color: var(--accent2); color: var(--accent2); }
 .btn:active        { transform: scale(.97); }
-.btn.primary       { background: linear-gradient(135deg, var(--accent), #7c3aed); border-color: transparent; color: #fff; box-shadow: 0 2px 12px #6366f13a; }
-.btn.primary:hover { filter: brightness(1.12); box-shadow: 0 4px 18px #6366f14a; }
+.btn.primary       { background: var(--accent); border-color: transparent; color: var(--on-accent); box-shadow: 0 2px 12px #ff6a1f3a; }
+.btn.primary:hover { filter: brightness(1.12); box-shadow: 0 4px 18px #ff6a1f4a; }
 .btn.danger        { color: var(--red); border-color: #ef444444; }
 .btn.danger:hover  { background: #ef444418; border-color: #ef444466; }
 .btn.sort-on       { border-color: var(--accent); color: var(--accent2); background: var(--accent-glow); }

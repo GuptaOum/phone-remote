@@ -883,7 +883,7 @@ export default function MirrorPage() {
         .phone-chassis {
           background: #0a0a0a;
           border-radius: 36px;
-          box-shadow: 0 0 0 2px #222, 0 0 0 5px #18181f, 0 30px 90px rgba(0, 0, 0, 0.9);
+          box-shadow: 0 0 0 2px #222, 0 0 0 5px #1b1a17, 0 30px 90px rgba(0, 0, 0, 0.9);
           /* aspect-ratio follows the incoming frames (set inline) */
           transition: width 0.25s ease, height 0.25s ease;
           position: relative;
@@ -921,7 +921,7 @@ export default function MirrorPage() {
           padding: 10px 16px;
           border-radius: 12px;
           background: rgba(0, 0, 0, 0.6);
-          color: #d1d5db;
+          color: #d6d3cd;
           font-size: 13px;
           pointer-events: none;
           z-index: 5;
@@ -947,7 +947,7 @@ export default function MirrorPage() {
         .stream-overlay {
           position: absolute;
           inset: 0;
-          background: rgba(10, 12, 16, 0.88);
+          background: rgba(14, 13, 11, 0.88);
           backdrop-filter: blur(12px);
           display: flex;
           align-items: center;
@@ -1073,12 +1073,12 @@ export default function MirrorPage() {
         }
         .dpad-center {
           background: var(--accent-glow);
-          border-color: rgba(99, 102, 241, 0.4);
+          border-color: rgba(255, 106, 31, 0.4);
           color: var(--accent2);
         }
         .dpad-center:hover {
           background: var(--accent);
-          color: #fff;
+          color: var(--on-accent);
         }
 
         .empty-mirror-view {
@@ -1151,6 +1151,10 @@ export default function MirrorPage() {
           border-top-color: #fff;
           border-radius: 50%;
           animation: spin 0.8s linear infinite;
+        }
+        .btn.primary .spinner {
+          border-color: rgba(23, 8, 0, 0.3);
+          border-top-color: var(--on-accent);
         }
       `}</style>
     </div>

@@ -5,18 +5,20 @@
 }
 
 :root {
-  --bg: #0a0c10;
-  --bg2: #13151f;
-  --bg3: #1a1d2e;
-  --border: #252840;
-  --text: #e2e8f0;
-  --muted: #6b7280;
-  --accent: #6366f1;
-  --accent2: #818cf8;
+  /* Signal orange on warm graphite */
+  --bg: #0e0d0b;
+  --bg2: #171613;
+  --bg3: #201e1a;
+  --border: #34312b;
+  --text: #ece9e3;
+  --muted: #989288;
+  --accent: #ff6a1f;
+  --accent2: #ff8f55;
+  --on-accent: #170800;
   --green: #22c55e;
   --red: #ef4444;
-  --amber: #f59e0b;
-  --accent-glow: rgba(99, 102, 241, 0.16);
+  --amber: #eab308;
+  --accent-glow: rgba(255, 106, 31, 0.16);
   --shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
   --radius: 10px;
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
@@ -69,7 +71,7 @@ body {
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .btn.primary:hover {
   background: var(--accent2);

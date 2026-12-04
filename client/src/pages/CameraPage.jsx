@@ -371,7 +371,7 @@ export default function CameraPage() {
           justify-content: center;
           align-items: center;
           gap: 18px;
-          background: radial-gradient(ellipse at center, #0f1018 0%, #0a0c10 100%);
+          background: radial-gradient(ellipse at center, #12110f 0%, #0e0d0b 100%);
           position: relative;
           overflow: hidden;
           padding: 20px;
@@ -410,7 +410,7 @@ export default function CameraPage() {
         }
 
         .cam-label {
-          color: #9ca3af;
+          color: #a8a29a;
           font-size: 11px;
           font-weight: 500;
           letter-spacing: 0.3px;
@@ -433,7 +433,7 @@ export default function CameraPage() {
           display: flex;
           align-items: center;
           justify-content: center;
-          color: #9ca3af;
+          color: #a8a29a;
           font-size: 13px;
         }
         .cam-media {
@@ -469,7 +469,7 @@ export default function CameraPage() {
         }
 
         .cam-placeholder small {
-          color: #4b5563;
+          color: var(--muted);
           font-size: 12px;
         }
 

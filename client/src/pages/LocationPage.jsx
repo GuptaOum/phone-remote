@@ -42,7 +42,7 @@ export default function LocationPage() {
     if (loc.accuracy) {
       circleRef.current = L.circle(latlng, {
         radius: loc.accuracy,
-        color: '#6366f1',
+        color: '#ff6a1f',
         fillOpacity: 0.1,
         weight: 1.5,
       }).addTo(mapInstanceRef.current);
@@ -215,7 +215,7 @@ export default function LocationPage() {
         .loc-map-wrap {
           flex: 1;
           min-height: 0;
-          background: #1a1a2e;
+          background: var(--bg3);
           position: relative;
         }
 
@@ -249,7 +249,7 @@ export default function LocationPage() {
         }
 
         .loc-waiting small {
-          color: #4b5563;
+          color: var(--muted);
           font-size: 12px;
         }
 
@@ -302,14 +302,14 @@ export default function LocationPage() {
         .loc-maps-btn {
           margin-left: auto;
           flex-shrink: 0;
-          background: linear-gradient(135deg, var(--accent), #7c3aed);
+          background: var(--accent);
           border-radius: 8px;
-          color: #fff;
+          color: var(--on-accent);
           font-size: 12px;
           font-weight: 600;
           padding: 5px 14px;
           text-decoration: none;
-          box-shadow: 0 2px 10px #6366f130;
+          box-shadow: 0 2px 10px #ff6a1f30;
           transition: all 0.18s;
           display: inline-flex;
           align-items: center;
@@ -317,7 +317,7 @@ export default function LocationPage() {
         }
         .loc-maps-btn:hover {
           filter: brightness(1.12);
-          box-shadow: 0 4px 16px #6366f144;
+          box-shadow: 0 4px 16px #ff6a1f44;
         }
       `}</style>
     </div>

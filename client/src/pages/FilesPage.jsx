@@ -1002,7 +1002,7 @@ export default function FilesPage() {
         .badge-pulse {
           font-size: 10.5px;
           background: var(--accent);
-          color: #fff;
+          color: var(--on-accent);
           padding: 2px 7px;
           border-radius: 12px;
           font-weight: 600;
@@ -1087,7 +1087,7 @@ export default function FilesPage() {
 
         /* Download Active Banner */
         .download-active-banner {
-          background: rgba(99, 102, 241, 0.12);
+          background: rgba(255, 106, 31, 0.12);
           border-bottom: 1px solid var(--accent);
           padding: 8px 16px;
           display: flex;
@@ -1185,9 +1185,9 @@ export default function FilesPage() {
           border-color: var(--red);
           background: rgba(239, 68, 68, 0.15);
         }
-        .icon-dir { color: #f59e0b; }
+        .icon-dir { color: #eab308; }
         .icon-img { color: #10b981; }
-        .icon-video { color: #8b5cf6; }
+        .icon-video { color: #38bdf8; }
         .icon-audio { color: #ec4899; }
         .icon-archive { color: #f97316; }
         .icon-file { color: var(--muted); }
@@ -1261,7 +1261,7 @@ export default function FilesPage() {
         .drop-zone-large {
           border: 2px dashed var(--border);
           border-radius: 16px;
-          background: rgba(19, 21, 31, 0.6);
+          background: rgba(23, 22, 19, 0.6);
           padding: 40px 24px;
           display: flex;
           flex-direction: column;
@@ -1273,7 +1273,7 @@ export default function FilesPage() {
         }
         .drop-zone-large:hover, .drop-zone-large.dragging-over {
           border-color: var(--accent);
-          background: rgba(99, 102, 241, 0.08);
+          background: rgba(255, 106, 31, 0.08);
           transform: scale(1.005);
         }
         .drop-zone-large.disabled {
@@ -1423,9 +1423,9 @@ export default function FilesPage() {
           gap: 5px;
         }
         .status-pill.uploading {
-          background: rgba(99, 102, 241, 0.15);
+          background: rgba(255, 106, 31, 0.15);
           color: var(--accent2);
-          border: 1px solid rgba(99, 102, 241, 0.3);
+          border: 1px solid rgba(255, 106, 31, 0.3);
         }
         .status-pill.completed {
           background: rgba(34, 197, 94, 0.15);
