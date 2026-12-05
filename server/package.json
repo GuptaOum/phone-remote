@@ -5,7 +5,8 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
-    "test": "node --test test/uiTreeCompact.test.js test/listCollect.test.js test/fileList.test.js"
+    "test": "node --test test/uiTreeCompact.test.js test/listCollect.test.js test/fileList.test.js test/db.test.js",
+    "db:generate": "drizzle-kit generate --config=drizzle.pg.config.js && drizzle-kit generate --config=drizzle.sqlite.config.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -15,6 +16,7 @@
     "better-sqlite3": "^12.11.1",
     "cors": "^2.8.5",
     "dotenv": "^16.6.1",
+    "drizzle-orm": "^0.45.4",
     "express": "^4.18.2",
     "jsonwebtoken": "^9.0.3",
     "mime-types": "^2.1.35",
@@ -27,6 +29,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "drizzle-kit": "^0.31.11",
     "nodemon": "^3.0.3"
   }
 }

@@ -71,7 +71,7 @@ flowchart LR
 | Web client | React 19, Vite, Context API, `lucide-react` |
 | Server + MCP | Node.js 22, Express, `ws`, JWT (bcryptjs), `@modelcontextprotocol/sdk` (Streamable HTTP), `sharp` |
 | Media relay | coturn 4.7 (TURN REST API, short-lived HMAC credentials) |
-| Data | SQLite (default) or PostgreSQL (`DATABASE_URL`) |
+| Data | SQLite (default) or PostgreSQL (`DATABASE_URL`) through Drizzle ORM. Tables: `server/src/services/schema.*.js`; after changing both, run `npm run db:generate` in `server/`. Migrations in `server/drizzle/` apply at startup |
 | Infrastructure | Docker Compose, nginx (stream SNI router + TLS), Let's Encrypt, AWS EC2 |
 
 ---
