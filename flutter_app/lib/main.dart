@@ -39,11 +39,15 @@ class PlusUApp extends StatelessWidget {
       title: 'plusU',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
+        // Signal orange on warm graphite, same palette as the web client
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFEC4899),
+          seedColor: const Color(0xFFFF6A1F),
           brightness: Brightness.dark,
+        ).copyWith(
+          primary: const Color(0xFFFF6A1F),
+          onPrimary: const Color(0xFF170800),
         ),
-        scaffoldBackgroundColor: const Color(0xFF0D0F14),
+        scaffoldBackgroundColor: const Color(0xFF0E0D0B),
         useMaterial3: true,
       ),
       home: home,

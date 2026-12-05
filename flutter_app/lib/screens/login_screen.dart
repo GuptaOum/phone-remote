@@ -91,13 +91,13 @@ class _LoginScreenState extends State<LoginScreen> {
         labelText: label,
         hintText: hint,
         filled: true,
-        fillColor: const Color(0xFF161822),
+        fillColor: const Color(0xFF171613),
         border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFF272A3D))),
+            borderSide: const BorderSide(color: Color(0xFF34312B))),
         focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFEC4899), width: 1.5)),
+            borderSide: const BorderSide(color: Color(0xFFFF6A1F), width: 1.5)),
       );
 
   @override
@@ -113,11 +113,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 width: 52,
                 height: 52,
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFFEC4899), Color(0xFFF9A8D4)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
+                  color: const Color(0xFFFF6A1F),
                   borderRadius: BorderRadius.circular(16),
                 ),
               ),
@@ -175,8 +171,8 @@ class _LoginScreenState extends State<LoginScreen> {
                 height: 54,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFEC4899),
-                    foregroundColor: Colors.white,
+                    backgroundColor: const Color(0xFFFF6A1F),
+                    foregroundColor: const Color(0xFF170800),
                     elevation: 0,
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14)),
@@ -187,7 +183,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           width: 22,
                           height: 22,
                           child: CircularProgressIndicator(
-                              strokeWidth: 2.5, color: Colors.white))
+                              strokeWidth: 2.5, color: Color(0xFF170800)))
                       : Text(_registerMode ? 'Create account' : 'Sign in',
                           style: const TextStyle(
                               fontSize: 16, fontWeight: FontWeight.w600)),

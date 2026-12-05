@@ -236,10 +236,10 @@ class _HomeScreenState extends State<HomeScreen>
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF161822),
+        backgroundColor: const Color(0xFF171613),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Row(children: [
-          Icon(Icons.accessibility_new, color: Color(0xFF6366F1)),
+          Icon(Icons.accessibility_new, color: Color(0xFFFF8F55)),
           SizedBox(width: 10),
           Text('Accessibility Required'),
         ]),
@@ -258,7 +258,8 @@ class _HomeScreenState extends State<HomeScreen>
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFEC4899),
+              backgroundColor: const Color(0xFFFF6A1F),
+              foregroundColor: const Color(0xFF170800),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
             onPressed: () {
@@ -308,7 +309,7 @@ class _HomeScreenState extends State<HomeScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: const Color(0xFF161822),
+        backgroundColor: const Color(0xFF171613),
         title: Row(children: [
           Container(
             width: 8, height: 8,
@@ -381,9 +382,9 @@ class _HomeScreenState extends State<HomeScreen>
             Container(
               padding: const EdgeInsets.symmetric(vertical: 36),
               decoration: BoxDecoration(
-                color: const Color(0xFF161822),
+                color: const Color(0xFF171613),
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: const Color(0xFF272A3D)),
+                border: Border.all(color: const Color(0xFF34312B)),
               ),
               child: Center(
                 child: AnimatedBuilder(
@@ -391,9 +392,9 @@ class _HomeScreenState extends State<HomeScreen>
                   builder: (ctx, child) {
                     final orbColor = _connected
                         ? (_streaming
-                            ? const Color(0xFFEC4899)
+                            ? const Color(0xFFFF6A1F)
                             : const Color(0xFF22C55E))
-                        : const Color(0xFF374151);
+                        : const Color(0xFF4A463F);
                     final ringOpacity = (1 - _pulseAnim.value) *
                         (_connected ? 0.5 : 0.15);
                     final ringScale = 1.0 + _pulseAnim.value * 0.9;
@@ -470,12 +471,12 @@ class _HomeScreenState extends State<HomeScreen>
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
-                color: const Color(0xFF161822),
+                color: const Color(0xFF171613),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFF272A3D)),
+                border: Border.all(color: const Color(0xFF34312B)),
               ),
               child: Row(children: [
-                const Icon(Icons.link, size: 16, color: Color(0xFF6366F1)),
+                const Icon(Icons.link, size: 16, color: Color(0xFFFF8F55)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -495,7 +496,7 @@ class _HomeScreenState extends State<HomeScreen>
               height: 50,
               child: OutlinedButton(
                 style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: Color(0xFF6366F1)),
+                  side: const BorderSide(color: Color(0xFFFF8F55)),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14)),
                 ),
@@ -508,7 +509,7 @@ class _HomeScreenState extends State<HomeScreen>
                           ),
                         ),
                 child: const Text('Files',
-                    style: TextStyle(fontSize: 15, color: Color(0xFF6366F1))),
+                    style: TextStyle(fontSize: 15, color: Color(0xFFFF8F55))),
               ),
             ),
           ],

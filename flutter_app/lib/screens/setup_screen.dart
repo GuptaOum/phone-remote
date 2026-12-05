@@ -253,7 +253,8 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                 height: 54,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFEC4899),
+                    backgroundColor: const Color(0xFFFF6A1F),
+                    foregroundColor: const Color(0xFF170800),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14)),
                   ),
@@ -301,12 +302,12 @@ class _PermissionTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFF161822),
+        color: const Color(0xFF171613),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: granted
               ? const Color(0xFF22C55E).withOpacity(0.4)
-              : const Color(0xFF272A3D),
+              : const Color(0xFF34312B),
         ),
       ),
       child: Row(
@@ -318,7 +319,7 @@ class _PermissionTile extends StatelessWidget {
             decoration: BoxDecoration(
               color: granted
                   ? const Color(0xFF22C55E).withOpacity(0.15)
-                  : const Color(0xFF272A3D),
+                  : const Color(0xFF34312B),
               borderRadius: BorderRadius.circular(10),
             ),
             child: Icon(
@@ -358,7 +359,7 @@ class _PermissionTile extends StatelessWidget {
                       side: BorderSide(
                         color: granted
                             ? const Color(0xFF22C55E).withOpacity(0.4)
-                            : const Color(0xFFEC4899),
+                            : const Color(0xFFFF6A1F),
                       ),
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8)),
@@ -377,13 +378,13 @@ class _PermissionTile extends StatelessWidget {
                             fontSize: 13,
                             color: granted
                                 ? const Color(0xFF22C55E)
-                                : const Color(0xFFEC4899),
+                                : const Color(0xFFFF6A1F),
                           ),
                         ),
                         if ((opensSettings && !granted) || (granted && onTurnOff != null)) ...[
                           const SizedBox(width: 4),
                           const Icon(Icons.open_in_new,
-                              size: 13, color: Color(0xFF6366F1)),
+                              size: 13, color: Color(0xFFFF8F55)),
                         ],
                       ],
                     ),

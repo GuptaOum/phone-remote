@@ -31,13 +31,13 @@ class _FilesScreenState extends State<FilesScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0D0E17),
+      backgroundColor: const Color(0xFF0E0D0B),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF161822),
+        backgroundColor: const Color(0xFF171613),
         title: const Text('Files'),
         bottom: TabBar(
           controller: _tabs,
-          indicatorColor: const Color(0xFFEC4899),
+          indicatorColor: const Color(0xFFFF6A1F),
           tabs: const [
             Tab(text: 'PC Files'),
             Tab(text: 'Send to PC'),
@@ -158,9 +158,9 @@ class _PcFilesTabState extends State<_PcFilesTab> {
       // Breadcrumb bar
       if (_breadcrumbs.isNotEmpty)
         Container(
-          color: const Color(0xFF161822),
+          color: const Color(0xFF171613),
           child: ListTile(
-            leading: const Icon(Icons.arrow_back, color: Color(0xFF6366F1)),
+            leading: const Icon(Icons.arrow_back, color: Color(0xFFFF8F55)),
             title: Text(
               _currentPath.isEmpty ? 'Root' : _currentPath,
               style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
@@ -182,14 +182,14 @@ class _PcFilesTabState extends State<_PcFilesTab> {
               return ListTile(
                 leading: Icon(
                   isDir ? Icons.folder : _fileIcon(e['mime'] as String?),
-                  color: isDir ? Colors.amber : const Color(0xFFEC4899),
+                  color: isDir ? Colors.amber : const Color(0xFFFF6A1F),
                 ),
                 title: Text(e['name'] as String, overflow: TextOverflow.ellipsis),
                 subtitle: isDir ? null : Text(_formatSize(e['size']),
                     style: const TextStyle(fontSize: 12, color: Colors.grey)),
                 trailing: isDir
                     ? const Icon(Icons.chevron_right, color: Colors.grey)
-                    : const Icon(Icons.download, color: Color(0xFF6366F1), size: 20),
+                    : const Icon(Icons.download, color: Color(0xFFFF8F55), size: 20),
                 onTap: () => _navigate(e),
               );
             },
@@ -255,7 +255,8 @@ class _SendToPcTabState extends State<_SendToPcTab> {
           height: 52,
           child: ElevatedButton.icon(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFEC4899),
+              backgroundColor: const Color(0xFFFF6A1F),
+              foregroundColor: const Color(0xFF170800),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
             icon: const Icon(Icons.upload_file),
@@ -291,13 +292,13 @@ class _SendToPcTabState extends State<_SendToPcTab> {
             itemBuilder: (ctx, i) {
               final t = _tasks[i];
               return Card(
-                color: const Color(0xFF161822),
+                color: const Color(0xFF171613),
                 margin: const EdgeInsets.only(bottom: 10),
                 child: Padding(
                   padding: const EdgeInsets.all(14),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
-                      const Icon(Icons.insert_drive_file, size: 18, color: Color(0xFF6366F1)),
+                      const Icon(Icons.insert_drive_file, size: 18, color: Color(0xFFFF8F55)),
                       const SizedBox(width: 8),
                       Expanded(child: Text(t.name, overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontWeight: FontWeight.w500))),
@@ -308,8 +309,8 @@ class _SendToPcTabState extends State<_SendToPcTab> {
                       const SizedBox(height: 8),
                       LinearProgressIndicator(
                         value: t.progress,
-                        backgroundColor: const Color(0xFF272A3D),
-                        color: const Color(0xFFEC4899),
+                        backgroundColor: const Color(0xFF34312B),
+                        color: const Color(0xFFFF6A1F),
                       ),
                       const SizedBox(height: 4),
                       Text('${(t.progress * 100).toStringAsFixed(0)}%',
