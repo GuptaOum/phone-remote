@@ -71,7 +71,7 @@
 <div class="card" id="card">
   <div class="logo"></div>
   <h1>Connecting <span class="client-name" id="client-name">an app</span></h1>
-  <div class="sub">wants to access your Phone Remote account and control your linked phones.</div>
+  <div class="sub">wants to access your Phone Remote account and control your linked phones.<br>Approving sends you to <strong id="redirect-target"></strong>.</div>
   <div class="account" id="account">
     <span class="account-label">Signed in as</span>
     <span class="account-email" id="account-email">checking…</span>
@@ -102,10 +102,21 @@
     document.getElementById('err').innerHTML = text ? `<div class="err">${text}</div>` : '';
   }
 
-  if (!clientId || !redirectUri || !codeChallenge) {
+  // redirect_uri comes straight from the link someone opened, and Cancel
+  // navigates to it: a javascript: or data: URL would run as this site.
+  function parseRedirect(uri) {
+    try {
+      const url = new URL(uri);
+      return ['javascript:', 'data:', 'vbscript:', 'file:', 'blob:', 'about:'].includes(url.protocol) ? null : url;
+    } catch (_) { return null; }
+  }
+  const redirectUrl = redirectUri && parseRedirect(redirectUri);
+
+  if (!clientId || !redirectUrl || !codeChallenge) {
     document.getElementById('card').innerHTML =
-      '<h1>Invalid request</h1><div class="sub">This authorization link is missing required parameters.</div>';
+      '<h1>Invalid request</h1><div class="sub">This authorization link is missing required parameters, or has an unsafe return address.</div>';
   } else {
+    document.getElementById('redirect-target').textContent = redirectUrl.host || redirectUrl.protocol;
     const token = localStorage.getItem('pr_token');
     if (!token) {
       // Not logged in — send through the normal login page, then back here
@@ -147,7 +158,8 @@
   }
 
   function deny() {
-    const url = new URL(redirectUri);
+    const url = parseRedirect(redirectUri);
+    if (!url) return;
     url.searchParams.set('error', 'access_denied');
     if (state) url.searchParams.set('state', state);
     location.href = url.toString();

@@ -23,11 +23,16 @@ async function main() {
 
   const app = express();
   const server = http.createServer(app);
-  const wss = new WebSocket.Server({ server });
+  // ws accepts 100 MB messages by default; the largest real one (a long file
+  // listing or a screenshot) is a few MB.
+  const wss = new WebSocket.Server({ server, maxPayload: 16 * 1024 * 1024 });
 
   app.set('trust proxy', 1); // nginx terminates TLS — needed so req.protocol reports https
   app.use(cors());
-  app.use(express.json({ limit: '25mb' })); // MCP send_file carries base64 file data in the JSON-RPC body
+  // Small bodies only. /mcp is skipped: it parses its own larger body (base64
+  // files) after checking the caller's token.
+  const smallJson = express.json({ limit: '100kb' });
+  app.use((req, res, next) => (/^\/mcp\/?$/i.test(req.path) ? next() : smallJson(req, res, next)));
   app.use(express.urlencoded({ extended: false })); // OAuth token exchange uses form-encoded bodies
   app.use(logger);
 
@@ -66,10 +71,15 @@ async function main() {
 
   app.get('/health', (_, res) => res.json({ ok: true }));
 
+  // Unauthenticated, so bad input must get an answer rather than throw.
   app.get('/qr', async (req, res) => {
     const url = req.query.url || `http://localhost:${PORT}`;
-    const qr = await QRCode.toDataURL(url);
-    res.json({ qr });
+    if (typeof url !== 'string' || url.length > 2000) return res.status(400).json({ error: 'Invalid url' });
+    try {
+      res.json({ qr: await QRCode.toDataURL(url) });
+    } catch (_) {
+      res.status(400).json({ error: 'Invalid url' });
+    }
   });
 
   setupAuthRoutes(app, presence);
@@ -116,6 +126,10 @@ async function main() {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
 }
+
+// Express 4 does not catch a rejected async handler, and Node exits on an
+// unhandled rejection: one failed request must not stop everyone's server.
+process.on('unhandledRejection', (e) => console.error('Unhandled rejection:', e?.message || e));
 
 main().catch((e) => {
   console.error('Fatal startup error:', e);

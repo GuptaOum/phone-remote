@@ -1,6 +1,6 @@
-const { v4: uuidv4 } = require('uuid');
+const crypto = require('crypto');
 const db = require('./db');
-const { verifyToken, requireAuth } = require('../middleware/auth');
+const { authenticate, requireAuth } = require('../middleware/auth');
 const { iceServers } = require('./turn');
 
 /**
@@ -226,6 +226,30 @@ function revokeDevice(userId, deviceId, reason = 'device_removed') {
   return true;
 }
 
+let sockets = new Set();  // every open WebSocket, signed in or not
+let signOuts = 0;         // sign-outs so far, to catch one racing a sign-in
+
+/** Close every socket of an account whose tokens have just been revoked. */
+function signOutUser(userId) {
+  signOuts++;
+  for (const s of sockets) {
+    if (s.userId !== userId) continue;
+    // Browsers and phones both treat these as "log out", not "reconnect".
+    s.authed = false;
+    try { s.send(j({ type: 'auth_error', reason: 'signed_out' })); } catch (_) {}
+    try { s.close(4001, 'signed out'); } catch (_) {}
+  }
+}
+
+/** authenticate(), repeated if an account signed out while it was looking. */
+async function authenticateSocket(token) {
+  for (;;) {
+    const before = signOuts;
+    const payload = await authenticate(token);
+    if (before === signOuts) return payload;
+  }
+}
+
 // Live presence — used by GET /api/devices
 const presence = {
   isOnline(userId, deviceId) {
@@ -332,7 +356,7 @@ function requestFromPhone(userId, deviceId, buildMsg, timeoutMs = 15000, cap = n
   // these — the call would just time out with a misleading message.
   const phone = getPhoneSocket(userId, deviceId, cap) || (cap ? null : getPhoneSocket(userId, deviceId));
   if (!phone) return Promise.reject(new Error('Device is offline'));
-  const id = uuidv4();
+  const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingHttpRequests.delete(id);
@@ -355,7 +379,7 @@ function requestFromPhone(userId, deviceId, buildMsg, timeoutMs = 15000, cap = n
 async function uploadToPhone(userId, deviceId, destPath, buffer, timeoutMs = 20000) {
   const phone = getPhoneSocket(userId, deviceId);
   if (!phone) throw new Error('Device is offline');
-  const id = uuidv4();
+  const id = crypto.randomUUID();
   const CHUNK = 64 * 1024;
   const total = Math.ceil(buffer.length / CHUNK) || 1;
   phone.send(j({ type: 'pf_upload_start', id, path: destPath, size: buffer.length, total }));
@@ -416,7 +440,7 @@ function downloadFromPhone(userId, deviceId, path, { idleTimeoutMs = 20000, maxB
   const phone = getPhoneSocket(userId, deviceId);
   if (!phone) return Promise.reject(new Error('Device is offline'));
   const a = acct(userId);
-  const id = uuidv4();
+  const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     let settled = false;
     const parts = [];
@@ -527,8 +551,9 @@ function captureScreenshot(userId, deviceId, timeoutMs = 15000) {
 }
 
 function setupSignaling(wss, app) {
+  sockets = wss.clients;
   wss.on('connection', (ws) => {
-    ws.id = uuidv4();
+    ws.id = crypto.randomUUID();
     ws.isAlive = true;
     ws.authed = false;
     ws.userId = null;
@@ -582,7 +607,35 @@ function setupSignaling(wss, app) {
       }
     };
 
-    ws.on('message', (raw, isBinary) => {
+    // Messages that arrive while the token is being looked up, so a client
+    // that sends "register" right behind "auth" loses nothing.
+    let held = null;
+
+    const signIn = (token) => {
+      held = [];
+      authenticateSocket(token).then((payload) => {
+        const queued = held;
+        held = null;
+        if (ws.readyState !== 1) return;
+        if (!payload) {
+          ws.send(j({ type: 'auth_error', reason: 'invalid_token' }));
+          ws.close(4001, 'invalid token');
+          return;
+        }
+        ws.authed = true;
+        ws.userId = payload.uid;
+        ws.tokenIat = payload.iat || 0; // seconds — used to reject removed devices
+        ws.send(j({ type: 'auth_ok' }));
+        for (const [raw, isBinary] of queued) receive(raw, isBinary);
+      }).catch((e) => {
+        // Our fault, not the token's: not 4001, or phones would log out.
+        held = null;
+        console.error('Socket sign-in failed:', e.message);
+        ws.close(1011, 'try again');
+      });
+    };
+
+    const onMessage = (raw, isBinary) => {
       // Binary frames = screen/camera/screenshot JPEGs — relay only to
       // browsers of the same account watching this device. Zero parsing
       // beyond the 1-byte type marker.
@@ -622,23 +675,20 @@ function setupSignaling(wss, app) {
         return;
       }
 
+      // Before sign-in the only message that matters is the short auth one.
+      if (!ws.authed && raw.length > 8192) return;
+
+      if (held) {
+        if (held.length < 32) held.push([raw, isBinary]);
+        return;
+      }
+
       let msg;
       try { msg = JSON.parse(raw); }
       catch { return; }
+      if (!msg || typeof msg !== 'object') return; // "null" and bare numbers parse too
 
-      if (msg.type === 'auth') {
-        const payload = msg.token && verifyToken(msg.token);
-        if (!payload) {
-          ws.send(j({ type: 'auth_error', reason: 'invalid_token' }));
-          ws.close(4001, 'invalid token');
-          return;
-        }
-        ws.authed = true;
-        ws.userId = payload.uid;
-        ws.tokenIat = payload.iat || 0; // seconds — used to reject removed devices
-        ws.send(j({ type: 'auth_ok' }));
-        return;
-      }
+      if (msg.type === 'auth') return signIn(msg.token);
 
       if (!ws.authed) return;
 
@@ -649,7 +699,7 @@ function setupSignaling(wss, app) {
           const a = acct(ws.userId);
 
           if (msg.role === 'phone') {
-            ws.deviceId = msg.deviceId || 'default';
+            ws.deviceId = String(msg.deviceId || 'default');
 
             // A phone sends MORE THAN ONE register over the SAME socket: the
             // background service registers first (agent=service, caps, true
@@ -763,7 +813,7 @@ function setupSignaling(wss, app) {
             }).catch((e) => console.error('register device check failed:', e.message));
           } else {
             const prevWatch = ws.watchId;
-            ws.watchId = msg.deviceId || null;
+            ws.watchId = msg.deviceId ? String(msg.deviceId) : null;
             // This tab acks every live frame it receives (`fa`).
             ws.frameAck = msg.frameAck === true;
             ws.frames = null;
@@ -1217,7 +1267,18 @@ function setupSignaling(wss, app) {
           break;
         }
       }
-    });
+    };
+
+    // An exception inside an event listener ends the process, and these
+    // messages come from outside: drop the bad one instead.
+    function receive(raw, isBinary) {
+      try { onMessage(raw, isBinary); }
+      catch (e) { console.error('Bad WebSocket message:', e.message); }
+    }
+    ws.on('message', receive);
+    // Protocol violations (an oversized message) are reported as 'error',
+    // which would end the process too if nothing listened.
+    ws.on('error', (e) => console.error('WebSocket error:', e.message));
 
     ws.on('close', () => {
       if (!ws.userId) return;
@@ -1297,7 +1358,7 @@ const bcast = (targets, msg) => {
 };
 
 module.exports = {
-  setupSignaling, presence, revokeDevice,
+  setupSignaling, presence, revokeDevice, signOutUser,
   sendToPhone, controlPhone, deviceSupports,
   getLastLocation, getDeviceScreenSize, requestFromPhone, captureScreenshot, uploadToPhone, downloadFromPhone,
 };

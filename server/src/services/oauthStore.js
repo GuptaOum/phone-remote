@@ -1,7 +1,7 @@
 const crypto = require('crypto');
-const { v4: uuidv4 } = require('uuid');
 
 const db = require('./db');
+const { isSafeRedirectUri } = require('./urlGuard');
 
 /**
  * OAuth 2.1 client/code store for the MCP authorization flow (RFC 7591
@@ -14,7 +14,7 @@ const db = require('./db');
  */
 
 const clients = new Map();        // cache: client_id → { client_id, redirect_uris, client_name }
-const codes = new Map();          // code → { clientId, userId, redirectUri, codeChallenge, expiresAt }
+const codes = new Map();          // code → { clientId, userId, tokenVersion, redirectUri, codeChallenge, expiresAt }
 
 const CODE_TTL_MS = 60_000;
 
@@ -26,10 +26,10 @@ async function registerClient({ redirect_uris, client_name }) {
   if (redirect_uris.length > 10) throw new Error('too many redirect_uris (max 10)');
   for (const u of redirect_uris) {
     if (typeof u !== 'string' || u.length > 2000) throw new Error('each redirect_uri must be a string of at most 2000 characters');
-    try { new URL(u); } catch { throw new Error(`invalid redirect_uri: ${u}`); }
+    if (!isSafeRedirectUri(u)) throw new Error(`invalid redirect_uri: ${u}`);
   }
   const client = {
-    client_id: uuidv4(),
+    client_id: crypto.randomUUID(),
     redirect_uris,
     client_name: String(client_name || 'MCP Client').slice(0, 200),
   };
@@ -47,13 +47,13 @@ async function getClient(clientId) {
 }
 
 function isRedirectUriAllowed(client, redirectUri) {
-  return client.redirect_uris.includes(redirectUri);
+  return isSafeRedirectUri(redirectUri) && client.redirect_uris.includes(redirectUri);
 }
 
-function createCode({ clientId, userId, redirectUri, codeChallenge, codeChallengeMethod }) {
+function createCode({ clientId, userId, tokenVersion, redirectUri, codeChallenge, codeChallengeMethod }) {
   const code = crypto.randomBytes(32).toString('base64url');
   codes.set(code, {
-    clientId, userId, redirectUri, codeChallenge, codeChallengeMethod,
+    clientId, userId, tokenVersion, redirectUri, codeChallenge, codeChallengeMethod,
     expiresAt: Date.now() + CODE_TTL_MS,
     used: false,
   });
@@ -71,7 +71,7 @@ function consumeCode(code) {
 /** RFC 7636 — code_challenge = base64url(sha256(code_verifier)) */
 function verifyPkce(codeVerifier, codeChallenge, method) {
   if (method && method !== 'S256') return false; // 'plain' not supported
-  if (!codeVerifier) return false;
+  if (typeof codeVerifier !== 'string' || !codeVerifier) return false;
   const computed = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
   return computed === codeChallenge;
 }

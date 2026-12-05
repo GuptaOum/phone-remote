@@ -7,14 +7,14 @@
  * Tables are declared in schema.pg.js / schema.sqlite.js; the SQL migrations
  * generated from them live in server/drizzle/ and are applied by init().
  *
- *   users         → id (uuid), email, password_hash, created_at
+ *   users         → id (uuid), email, password_hash, created_at, token_version
  *   devices       → id (uuid from phone), user_id, name, model, last_seen, revoked_at
  *   oauth_clients → MCP clients from dynamic registration (RFC 7591)
  */
 const path = require('path');
 const fs = require('fs');
-const { and, desc, eq, isNull } = require('drizzle-orm');
-const { v4: uuidv4 } = require('uuid');
+const { and, desc, eq, isNull, sql } = require('drizzle-orm');
+const crypto = require('crypto');
 
 const MIGRATIONS = path.join(__dirname, '../../drizzle');
 
@@ -75,7 +75,7 @@ async function run(query) {
 // ── Users ────────────────────────────────────────────────────────────────────
 
 async function createUser(email, passwordHash) {
-  const user = { id: uuidv4(), email: email.toLowerCase() };
+  const user = { id: crypto.randomUUID(), email: email.toLowerCase() };
   await run(orm.insert(tables.users).values({ ...user, password_hash: passwordHash, created_at: Date.now() }));
   return user;
 }
@@ -89,9 +89,16 @@ async function getUserByEmail(email) {
 async function getUserById(id) {
   const { users } = tables;
   const rows = await run(
-    orm.select({ id: users.id, email: users.email, created_at: users.created_at }).from(users).where(eq(users.id, id))
+    orm.select({ id: users.id, email: users.email, created_at: users.created_at, token_version: users.token_version })
+      .from(users).where(eq(users.id, id))
   );
   return rows[0] || null;
+}
+
+/** Invalidate every token issued to this account so far. */
+async function bumpTokenVersion(id) {
+  const { users } = tables;
+  await run(orm.update(users).set({ token_version: sql`${users.token_version} + 1` }).where(eq(users.id, id)));
 }
 
 // ── Devices ──────────────────────────────────────────────────────────────────
@@ -157,7 +164,7 @@ async function getOAuthClient(clientId) {
 }
 
 module.exports = {
-  init, createUser, getUserByEmail, getUserById, upsertDevice, getDevice, revokeDeviceRow, touchDevice, listDevices, deleteDevice,
+  init, createUser, getUserByEmail, getUserById, bumpTokenVersion, upsertDevice, getDevice, revokeDeviceRow, touchDevice, listDevices, deleteDevice,
   saveOAuthClient, getOAuthClient,
   close: async () => close && close(),
 };

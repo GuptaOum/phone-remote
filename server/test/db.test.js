@@ -30,9 +30,17 @@ test('users are stored and found by lower-cased email', async () => {
   assert.strictEqual(found.password_hash, 'hash-1');
   assert.strictEqual(typeof found.created_at, 'number');
 
-  assert.deepStrictEqual(Object.keys(await db.getUserById(user.id)), ['id', 'email', 'created_at']);
+  assert.deepStrictEqual(Object.keys(await db.getUserById(user.id)), ['id', 'email', 'created_at', 'token_version']);
   assert.strictEqual(await db.getUserByEmail('nobody@example.com'), null);
   assert.strictEqual(await db.getUserById('missing'), null);
+});
+
+test('signing out everywhere raises the token version of that user only', async () => {
+  const other = await db.createUser(`other-${Date.now()}@example.com`, 'hash-2');
+  await db.bumpTokenVersion(user.id);
+  await db.bumpTokenVersion(user.id);
+  assert.strictEqual((await db.getUserById(user.id)).token_version, 2);
+  assert.strictEqual((await db.getUserById(other.id)).token_version, 0);
 });
 
 test('a failed query does not put the password hash in the error', async () => {

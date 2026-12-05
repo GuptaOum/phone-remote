@@ -1,8 +1,10 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const db = require('../services/db');
-const { signToken, requireAuth } = require('../middleware/auth');
-const { revokeDevice } = require('../services/signaling');
+const { signToken, requireAuth, requireHeaderAuth } = require('../middleware/auth');
+const { revokeDevice, signOutUser } = require('../services/signaling');
+const { forgetUserLinks } = require('./mcp');
+const { loginLimit, registerLimit } = require('../middleware/rateLimit');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -20,7 +22,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function setupAuthRoutes(app, presence) {
   const r = express.Router();
 
-  r.post('/register', async (req, res) => {
+  r.post('/register', registerLimit, async (req, res) => {
     try {
       const { email, password } = req.body || {};
       if (!email || !EMAIL_RE.test(email)) return res.status(400).json({ error: 'Valid email required' });
@@ -35,7 +37,7 @@ function setupAuthRoutes(app, presence) {
     }
   });
 
-  r.post('/login', async (req, res) => {
+  r.post('/login', loginLimit, async (req, res) => {
     try {
       const { email, password } = req.body || {};
       const user = email && (await db.getUserByEmail(email));
@@ -46,6 +48,20 @@ function setupAuthRoutes(app, presence) {
     } catch (e) {
       console.error('login failed:', e.message);
       res.status(500).json({ error: 'Login failed' });
+    }
+  });
+
+  // Sign out everywhere: every token of the account stops working — web,
+  // phones and connected agents — including the one making this call.
+  r.post('/logout-all', requireHeaderAuth, async (req, res) => {
+    try {
+      await db.bumpTokenVersion(req.userId);
+      forgetUserLinks(req.userId);
+      signOutUser(req.userId);
+      res.json({ success: true });
+    } catch (e) {
+      console.error('logout-all failed:', e.message);
+      res.status(500).json({ error: 'Could not sign out everywhere' });
     }
   });
 

@@ -7,7 +7,7 @@
  * Constraint names match the ones Postgres gave the tables that predate
  * Drizzle.
  */
-const { pgTable, text, bigint, unique, foreignKey } = require('drizzle-orm/pg-core');
+const { pgTable, text, bigint, integer, unique, foreignKey } = require('drizzle-orm/pg-core');
 
 // Epoch milliseconds
 const millis = (name) => bigint(name, { mode: 'number' });
@@ -17,6 +17,8 @@ const users = pgTable('users', {
   email: text('email').notNull(),
   password_hash: text('password_hash').notNull(),
   created_at: millis('created_at').notNull(),
+  // Signing out everywhere raises this; tokens carrying an older number die.
+  token_version: integer('token_version').notNull().default(0),
 }, (t) => [unique('users_email_key').on(t.email)]);
 
 const devices = pgTable('devices', {

@@ -3,7 +3,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const mime = require('mime-types');
-const archiver = require('archiver');
+const { ZipArchive } = require('archiver');
 const { ApiError } = require('../middleware/errorHandler');
 const { requireAuth } = require('../middleware/auth');
 
@@ -46,7 +46,9 @@ function statOrThrow(fp) {
 function startZip(res, filename) {
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  const arc = archiver('zip', { zlib: { level: 6 } });
+  const arc = new ZipArchive({ zlib: { level: 6 } });
+  // A file vanishing mid-zip: cut the download short so it is not taken as whole.
+  arc.on('error', (e) => { console.error('zip failed:', e.message); res.destroy(); });
   arc.pipe(res);
   return arc;
 }
@@ -96,9 +98,12 @@ function setupFileRoutes(app) {
     try {
       const paths = [].concat(req.query.paths || []);
       if (!paths.length) throw new ApiError(400, 'No paths');
+      if (!paths.every((p) => typeof p === 'string')) throw new ApiError(400, 'Invalid path');
+      // Check every path before the zip response starts: after that, an error
+      // can no longer be reported properly.
+      const files = paths.map((p) => safe(req.userId, p));
       const arc = startZip(res, 'download.zip');
-      for (const p of paths) {
-        const fp = safe(req.userId, p);
+      for (const fp of files) {
         let st;
         try { st = fs.statSync(fp); } catch { continue; }
         if (st.isDirectory()) arc.directory(fp, path.basename(fp));

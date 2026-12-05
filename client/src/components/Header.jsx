@@ -2,10 +2,10 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
-import { Smartphone, Camera, Folder, MapPin, Terminal, Grid, LogOut } from 'lucide-react';
+import { Smartphone, Camera, Folder, MapPin, Terminal, Grid, LogOut, ShieldOff } from 'lucide-react';
 
 export function Header() {
-  const { email, logout } = useAuth();
+  const { email, logout, api } = useAuth();
   const { devices, selectedDeviceId, setSelectedDeviceId, wsStatus, phoneOnline } = useDevice();
 
   const selectedDevice = devices.find((d) => d.id === selectedDeviceId);
@@ -24,6 +24,17 @@ export function Header() {
     statusText = 'Connecting...';
     statusClass = 'connecting';
   }
+
+  const signOutEverywhere = async () => {
+    if (!window.confirm('Sign out everywhere? This browser, your phones and connected AI agents will all have to sign in again.')) return;
+    try {
+      const res = await api('/api/logout-all', { method: 'POST' });
+      if (!res.ok) throw new Error('Could not sign out everywhere');
+      logout();
+    } catch (e) {
+      window.alert(e.message);
+    }
+  };
 
   return (
     <header className="app-header">
@@ -80,6 +91,15 @@ export function Header() {
         </div>
 
         <span className="user-email">{email}</span>
+
+        <button
+          className="btn btn-sm"
+          onClick={signOutEverywhere}
+          title="Sign out everywhere: browsers, phones and AI agents"
+          aria-label="Sign out everywhere"
+        >
+          <ShieldOff size={14} />
+        </button>
 
         <button className="btn danger btn-sm" onClick={logout} title="Log Out">
           <LogOut size={14} />

@@ -1,7 +1,8 @@
 const express = require('express');
 const path = require('path');
 const oauthStore = require('../services/oauthStore');
-const { signToken, verifyToken } = require('../middleware/auth');
+const { signToken, authenticate } = require('../middleware/auth');
+const { oauthRegisterLimit } = require('../middleware/rateLimit');
 const db = require('../services/db');
 
 const MCP_TOKEN_TTL = process.env.MCP_TOKEN_TTL || '90d';
@@ -52,7 +53,7 @@ function setupOAuthRoutes(app) {
   });
 
   // ── Dynamic client registration ─────────────────────────────────────────
-  r.post('/register', async (req, res) => {
+  r.post('/register', oauthRegisterLimit, async (req, res) => {
     try {
       const client = await oauthStore.registerClient(req.body || {});
       res.status(201).json({
@@ -76,7 +77,12 @@ function setupOAuthRoutes(app) {
   // Called by the page's script once it has a Phone Remote login token
   r.post('/authorize', async (req, res) => {
     const token = req.headers.authorization?.replace(/^Bearer /, '');
-    const payload = token && verifyToken(token);
+    let payload;
+    try {
+      payload = await authenticate(token);
+    } catch (e) {
+      return res.status(500).json({ error: 'server_error', error_description: e.message });
+    }
     if (!payload) return res.status(401).json({ error: 'invalid_token' });
 
     const { client_id, redirect_uri, code_challenge, code_challenge_method, state } = req.body || {};
@@ -97,6 +103,7 @@ function setupOAuthRoutes(app) {
     const code = oauthStore.createCode({
       clientId: client_id,
       userId: payload.uid,
+      tokenVersion: payload.ver || 0,
       redirectUri: redirect_uri,
       codeChallenge: code_challenge,
       codeChallengeMethod: code_challenge_method || 'S256',
@@ -124,6 +131,9 @@ function setupOAuthRoutes(app) {
 
     const user = await db.getUserById(entry.userId);
     if (!user) return res.status(400).json({ error: 'invalid_grant', error_description: 'Account no longer exists' });
+    if (user.token_version !== entry.tokenVersion) {
+      return res.status(400).json({ error: 'invalid_grant', error_description: 'Signed out since this code was issued' });
+    }
 
     const access_token = signToken(user, MCP_TOKEN_TTL);
     res.json({

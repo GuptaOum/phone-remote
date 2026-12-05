@@ -12,6 +12,8 @@ const users = sqliteTable('users', {
   email: text('email').notNull(),
   password_hash: text('password_hash').notNull(),
   created_at: millis('created_at').notNull(),
+  // Signing out everywhere raises this; tokens carrying an older number die.
+  token_version: integer('token_version').notNull().default(0),
 }, (t) => [unique('users_email_unique').on(t.email)]);
 
 const devices = sqliteTable('devices', {

@@ -11,7 +11,8 @@ const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/ser
 const { z } = require('zod');
 
 const db = require('../services/db');
-const { verifyToken } = require('../middleware/auth');
+const { authenticate, requireHeaderAuth } = require('../middleware/auth');
+const { isBlockedIp, isBlockedLiteralHost } = require('../services/urlGuard');
 const signaling = require('../services/signaling');
 const { compactNodes, formatTree } = require('../services/uiTreeCompact');
 const { humanSize, selectPage, wantDetails, mediaNames, formatFileList } = require('../services/fileList');
@@ -42,10 +43,17 @@ function pruneUploads() {
 
 // get_file: one-time download URLs
 const DOWNLOAD_TTL_MS = 10 * 60 * 1000;
-const pendingDownloads = new Map(); // token -> { buffer, name, expiresAt }
+const pendingDownloads = new Map(); // token -> { userId, buffer, name, expiresAt }
 function pruneDownloads() {
   const now = Date.now();
   for (const [token, d] of pendingDownloads) if (d.expiresAt < now) pendingDownloads.delete(token);
+}
+
+/** Drop an account's unused one-time links, when it signs out everywhere. */
+function forgetUserLinks(userId) {
+  for (const links of [pendingUploads, pendingDownloads]) {
+    for (const [token, link] of links) if (link.userId === userId) links.delete(token);
+  }
 }
 
 // Named keys -> KEYCODE_* strings
@@ -276,29 +284,6 @@ function confineToBase(path) {
   return (abs === PHONE_BASE || abs.startsWith(PHONE_BASE + '/')) ? abs : PHONE_BASE;
 }
 
-function isBlockedIp(ip) {
-  if (net.isIPv4(ip)) {
-    const n = ip.split('.').reduce((a, o) => ((a << 8) + (+o)) >>> 0, 0);
-    const inRange = (base, bits) => {
-      const b = base.split('.').reduce((a, o) => ((a << 8) + (+o)) >>> 0, 0);
-      const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
-      return (n & mask) === (b & mask);
-    };
-    return inRange('0.0.0.0', 8) || inRange('10.0.0.0', 8) || inRange('100.64.0.0', 10) ||
-           inRange('127.0.0.0', 8) || inRange('169.254.0.0', 16) || inRange('172.16.0.0', 12) ||
-           inRange('192.168.0.0', 16) || inRange('192.0.0.0', 24) || inRange('198.18.0.0', 15);
-  }
-  if (net.isIPv6(ip)) {
-    const l = ip.toLowerCase();
-    if (l === '::1' || l === '::') return true;
-    if (l.startsWith('fe80') || l.startsWith('fc') || l.startsWith('fd')) return true;
-    const m = l.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (m) return isBlockedIp(m[1]);
-    return false;
-  }
-  return true;
-}
-
 function safeLookup(hostname, options, callback) {
   if (typeof options === 'function') { callback = options; options = {}; }
   dns.lookup(hostname, { all: true, family: options.family || 0 }, (err, addresses) => {
@@ -315,7 +300,7 @@ function downloadUrl(rawUrl, maxBytes, timeoutMs = 20000, redirectsLeft = 5) {
     let url;
     try { url = new URL(rawUrl); } catch { return reject(new Error('Invalid URL')); }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return reject(new Error('Only http(s) URLs are allowed'));
-    if (net.isIP(url.hostname) && isBlockedIp(url.hostname)) {
+    if (isBlockedLiteralHost(url.hostname)) {
       return reject(new Error('Refusing to fetch a private/loopback address'));
     }
     const mod = url.protocol === 'https:' ? https : http;
@@ -1743,7 +1728,7 @@ function createPhoneRemoteServer() {
         pruneDownloads();
         const token = crypto.randomBytes(24).toString('base64url');
         const name = safePath.split('/').pop() || 'file';
-        pendingDownloads.set(token, { buffer, name, expiresAt: Date.now() + DOWNLOAD_TTL_MS });
+        pendingDownloads.set(token, { userId: authInfo.userId, buffer, name, expiresAt: Date.now() + DOWNLOAD_TTL_MS });
         const downloadUrl = `${authInfo.baseUrl}/mcp/download/${token}`;
         return textResult({
           download_url: downloadUrl,
@@ -1899,13 +1884,32 @@ function createPhoneRemoteServer() {
 }
 
 function setupMcpRoutes(app) {
-  // One-time upload target for send_local_file
-  app.post('/mcp/upload/:token', express.raw({ type: () => true, limit: '110mb' }), async (req, res) => {
+  // Upload routes check who is asking BEFORE readFile runs, so a caller who is
+  // going to be refused never gets a file held in memory.
+  const readFile = express.raw({ type: () => true, limit: '110mb' });
+
+  const claimUploadLink = (req, res, next) => {
     const upload = pendingUploads.get(req.params.token);
     if (upload) pendingUploads.delete(req.params.token);
     if (!upload || upload.expiresAt < Date.now()) {
       return res.status(410).json({ ok: false, error: 'Upload link is invalid or expired — call the send_local_file tool again for a fresh one.' });
     }
+    req.upload = upload;
+    next();
+  };
+
+  const requireOnlinePhone = (req, res, next) => {
+    const deviceId = String(req.query.deviceId || '');
+    if (!deviceId) return res.status(400).json({ ok: false, error: 'deviceId required' });
+    if (!signaling.presence.isOnline(req.userId, deviceId)) {
+      return res.status(503).json({ ok: false, error: 'Phone not connected' });
+    }
+    next();
+  };
+
+  // One-time upload target for send_local_file
+  app.post('/mcp/upload/:token', claimUploadLink, readFile, async (req, res) => {
+    const { upload } = req;
     const bytes = req.body;
     if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
       return res.status(400).json({ ok: false, error: 'No file bytes received — send the raw file with Content-Type: application/octet-stream.' });
@@ -1922,16 +1926,9 @@ function setupMcpRoutes(app) {
   });
 
   // Browser dashboard upload
-  app.post('/api/phone-files/upload', express.raw({ type: () => true, limit: '110mb' }), async (req, res) => {
-    const token = req.headers.authorization?.replace(/^Bearer /, '') || req.query.token;
-    const payload = token && verifyToken(token);
-    if (!payload) return res.status(401).json({ ok: false, error: 'Unauthorized' });
-    const deviceId = String(req.query.deviceId || '');
+  app.post('/api/phone-files/upload', requireHeaderAuth, requireOnlinePhone, readFile, async (req, res) => {
+    const deviceId = String(req.query.deviceId);
     const dest = confineToBase(String(req.query.path || ''));
-    if (!deviceId) return res.status(400).json({ ok: false, error: 'deviceId required' });
-    if (!signaling.presence.isOnline(payload.uid, deviceId)) {
-      return res.status(503).json({ ok: false, error: 'Phone not connected' });
-    }
     const bytes = req.body;
     if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
       return res.status(400).json({ ok: false, error: 'No file bytes received.' });
@@ -1940,7 +1937,7 @@ function setupMcpRoutes(app) {
       return res.status(413).json({ ok: false, error: `File is ${(bytes.length / 1048576).toFixed(1)} MB — max is ${MAX_TRANSFER_BYTES / 1048576} MB.` });
     }
     try {
-      const saved = await signaling.uploadToPhone(payload.uid, deviceId, dest, bytes);
+      const saved = await signaling.uploadToPhone(req.userId, deviceId, dest, bytes);
       res.json({ ok: true, saved, bytes: bytes.length });
     } catch (e) {
       res.status(502).json({ ok: false, error: e.message });
@@ -2005,17 +2002,28 @@ document.getElementById('go').onclick = async () => {
   app.delete('/mcp', notAllowedDelete);
 
   // Main MCP JSON-RPC handler powered by Anthropic's official SDK
-  app.post('/mcp', async (req, res) => {
+  // The token is checked before the body is parsed: send_file needs a large
+  // limit, which only a signed-in caller gets.
+  const requireMcpToken = async (req, res, next) => {
     const token = req.headers.authorization?.replace(/^Bearer /, '');
-    const payload = token && verifyToken(token);
-    const baseUrl = `${process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`}`.replace(/\/$/, '');
+    let payload;
+    try { payload = await authenticate(token); }
+    catch (e) { return next(e); }
+    req.mcpBaseUrl = `${process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`}`.replace(/\/$/, '');
     if (!payload) {
-      res.set('WWW-Authenticate', `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`);
+      res.set('WWW-Authenticate', `Bearer resource_metadata="${req.mcpBaseUrl}/.well-known/oauth-protected-resource"`);
       return res.status(401).json({ error: 'unauthorized' });
     }
+    req.mcpPayload = payload;
+    next();
+  };
+
+  app.post('/mcp', requireMcpToken, express.json({ limit: '25mb' }), async (req, res) => {
+    const payload = req.mcpPayload;
+    const baseUrl = req.mcpBaseUrl;
 
     // Notifications carry no `id` and expect no response body
-    if (req.body && req.body.id === undefined && req.body.method?.startsWith('notifications/')) {
+    if (req.body && req.body.id === undefined && String(req.body.method).startsWith('notifications/')) {
       return res.status(202).end();
     }
 
@@ -2052,4 +2060,4 @@ document.getElementById('go').onclick = async () => {
   });
 }
 
-module.exports = { setupMcpRoutes, createPhoneRemoteServer };
+module.exports = { setupMcpRoutes, createPhoneRemoteServer, forgetUserLinks };

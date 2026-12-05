@@ -280,8 +280,10 @@ export default function FilesPage() {
     try {
       await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
-        const url = `/api/phone-files/upload?deviceId=${encodeURIComponent(selectedDeviceId)}&path=${encodeURIComponent(destPath)}&token=${encodeURIComponent(token)}`;
+        const url = `/api/phone-files/upload?deviceId=${encodeURIComponent(selectedDeviceId)}&path=${encodeURIComponent(destPath)}`;
         xhr.open('POST', url);
+        // In a header, not the URL: nginx writes URLs to its access log.
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
         xhr.setRequestHeader('Content-Type', 'application/octet-stream');
 
         xhr.upload.onprogress = (e) => {
