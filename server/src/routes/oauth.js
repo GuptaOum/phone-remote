@@ -74,6 +74,20 @@ function setupOAuthRoutes(app) {
     res.sendFile(path.join(__dirname, '../../public/oauth-authorize.html'));
   });
 
+  // What the consent page shows about the app that is asking. The name is
+  // whatever the app chose when it registered, so the page labels it unverified.
+  r.get('/client-info', async (req, res) => {
+    let client = null;
+    try { client = await oauthStore.getClient(String(req.query.client_id || '')); }
+    catch { return res.status(500).json({ error: 'server_error' }); }
+    const redirectUri = String(req.query.redirect_uri || '');
+    if (!client || !oauthStore.isRedirectUriAllowed(client, redirectUri)) {
+      return res.status(400).json({ error: 'invalid_request' });
+    }
+    const { host, trusted } = oauthStore.describeRedirect(redirectUri);
+    res.json({ client_name: client.client_name, redirect_host: host, trusted });
+  });
+
   // Called by the page's script once it has a Phone Remote login token
   r.post('/authorize', async (req, res) => {
     const token = req.headers.authorization?.replace(/^Bearer /, '');
@@ -98,6 +112,15 @@ function setupOAuthRoutes(app) {
     }
     if (!code_challenge) {
       return res.status(400).json({ error: 'invalid_request', error_description: 'code_challenge (PKCE) is required' });
+    }
+
+    // An app we do not recognise gets nothing until the user has said, on the
+    // consent page, that they know it and trust where it sends them.
+    if (!oauthStore.describeRedirect(redirect_uri).trusted && req.body.confirm_untrusted !== true) {
+      return res.status(403).json({
+        error: 'consent_required',
+        error_description: 'This app is not a known connector. Confirm on the approval page that you trust it.',
+      });
     }
 
     const code = oauthStore.createCode({

@@ -33,6 +33,10 @@ services:
     container_name: phone-remote-app-blue
     restart: unless-stopped
     stop_grace_period: 15s
+    # Files in transit are held in memory (a few hundred MB at most, see
+    # transferLimits.js). The cap makes a runaway process restart on its own
+    # instead of taking the whole server down with it.
+    mem_limit: 1536m
     expose:
       - "3000"
     env_file:

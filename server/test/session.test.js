@@ -71,7 +71,7 @@ test('signing out everywhere ends every token of that account only', async () =>
   const me = (token) => fetch(`${base}/api/me`, { headers: bearer(token) }).then((r) => r.status);
   assert.strictEqual(await me(legacy), 200);
 
-  const redirect_uri = 'https://client.example/cb';
+  const redirect_uri = 'https://claude.ai/api/mcp/auth_callback';
   const { client_id } = await (await post('/oauth/register', { redirect_uris: [redirect_uri] })).json();
   const verifier = crypto.randomBytes(32).toString('base64url');
   const code_challenge = crypto.createHash('sha256').update(verifier).digest('base64url');

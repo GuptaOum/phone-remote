@@ -2,6 +2,10 @@ const crypto = require('crypto');
 const db = require('./db');
 const { authenticate, requireAuth } = require('../middleware/auth');
 const { iceServers } = require('./turn');
+const { TOTAL_TIMEOUT_MS } = require('./transferLimits');
+
+// A socket that has not signed in by then is closed.
+const AUTH_TIMEOUT_MS = Number(process.env.WS_AUTH_TIMEOUT_MS) || 10_000;
 
 /**
  * Multi-account signaling + control relay.
@@ -380,6 +384,10 @@ async function uploadToPhone(userId, deviceId, destPath, buffer, timeoutMs = 200
   const phone = getPhoneSocket(userId, deviceId);
   if (!phone) throw new Error('Device is offline');
   const id = crypto.randomUUID();
+  // The whole push is bounded, however slowly the phone (or someone posing as
+  // it) answers: the file stays in memory until this returns.
+  const deadline = Date.now() + TOTAL_TIMEOUT_MS;
+  const tooLong = () => new Error('UPLOAD CANCELLED: the transfer took too long.');
   const CHUNK = 64 * 1024;
   const total = Math.ceil(buffer.length / CHUNK) || 1;
   phone.send(j({ type: 'pf_upload_start', id, path: destPath, size: buffer.length, total }));
@@ -396,10 +404,12 @@ async function uploadToPhone(userId, deviceId, destPath, buffer, timeoutMs = 200
       const attempt = () => new Promise((resolve, reject) => {
         const ws = getPhoneSocket(userId, deviceId);
         if (!ws) return reject(new Error('offline'));
+        const wait = Math.min(timeoutMs, deadline - Date.now());
+        if (wait <= 0) return reject(tooLong());
         const timer = setTimeout(() => {
           pendingHttpRequests.delete(id);
           reject(new Error('ack timeout'));
-        }, timeoutMs);
+        }, wait);
         pendingHttpRequests.set(id, {
           resolve: (v) => { clearTimeout(timer); resolve(v); },
           reject: (e) => { clearTimeout(timer); reject(e); },
@@ -409,6 +419,7 @@ async function uploadToPhone(userId, deviceId, destPath, buffer, timeoutMs = 200
       try {
         await attempt();
       } catch {
+        if (Date.now() >= deadline) throw tooLong();
         // The chunk (or its ack) died with a dropped socket. The phone
         // dedupes by chunk index, so one re-send — after a beat for the
         // reconnect to land — is safe and rescues the transfer.
@@ -446,6 +457,8 @@ function downloadFromPhone(userId, deviceId, path, { idleTimeoutMs = 20000, maxB
     const parts = [];
     let received = 0;
     let timer = null;
+    // Data may keep trickling in, so the idle timer alone never ends it.
+    const total = setTimeout(() => fail('DOWNLOAD CANCELLED: the transfer took too long.'), TOTAL_TIMEOUT_MS);
     const fail = (message) => {
       if (settled) return;
       settled = true;
@@ -493,7 +506,7 @@ function downloadFromPhone(userId, deviceId, path, { idleTimeoutMs = 20000, maxB
         }
       },
     };
-    function cleanup() { clearTimeout(timer); a.browsers.delete(fake); }
+    function cleanup() { clearTimeout(timer); clearTimeout(total); a.browsers.delete(fake); }
     a.browsers.add(fake);
     arm();
     phone.send(j({ type: 'pf_download', id, path }));
@@ -562,6 +575,15 @@ function setupSignaling(wss, app) {
     ws.watchId = null;   // set for browsers — the device being controlled
 
     ws.on('pong', () => { ws.isAlive = true; });
+
+    // Strangers who connect and never sign in must not pile up, since nginx
+    // would keep each connection open for an hour.
+    const authTimer = setTimeout(() => {
+      if (ws.authed) return;
+      ws.close(4401, 'sign in timed out');
+      setTimeout(() => ws.terminate(), 2000).unref();
+    }, AUTH_TIMEOUT_MS);
+    ws.on('close', () => clearTimeout(authTimer));
 
     // Browser tabs of THIS account watching THIS phone's device
     const watchers = () => {

@@ -14,6 +14,7 @@ const db = require('../services/db');
 const { authenticate, requireHeaderAuth } = require('../middleware/auth');
 const { isBlockedIp, isBlockedLiteralHost } = require('../services/urlGuard');
 const signaling = require('../services/signaling');
+const { acquireSlot, storeDownload, TOTAL_TIMEOUT_MS } = require('../services/transferLimits');
 const { compactNodes, formatTree } = require('../services/uiTreeCompact');
 const { humanSize, selectPage, wantDetails, mediaNames, formatFileList } = require('../services/fileList');
 const {
@@ -48,6 +49,10 @@ function pruneDownloads() {
   const now = Date.now();
   for (const [token, d] of pendingDownloads) if (d.expiresAt < now) pendingDownloads.delete(token);
 }
+// Free expired files even when nobody makes another call.
+setInterval(() => { pruneUploads(); pruneDownloads(); }, 60_000).unref();
+
+const BUSY_MESSAGE = 'Too many file transfers are running for this account, or the server is busy. Wait for one to finish and try again.';
 
 /** Drop an account's unused one-time links, when it signs out everywhere. */
 function forgetUserLinks(userId) {
@@ -295,8 +300,13 @@ function safeLookup(hostname, options, callback) {
   });
 }
 
-function downloadUrl(rawUrl, maxBytes, timeoutMs = 20000, redirectsLeft = 5) {
-  return new Promise((resolve, reject) => {
+function downloadUrl(rawUrl, maxBytes, timeoutMs = 20000, redirectsLeft = 5, deadline = Date.now() + TOTAL_TIMEOUT_MS) {
+  return new Promise((resolveOnce, rejectOnce) => {
+    // The idle timeout alone lets a server that keeps sending slowly hold up
+    // to 100 MB in memory for as long as it likes; this bounds the whole fetch.
+    let cutoff;
+    const resolve = (v) => { clearTimeout(cutoff); resolveOnce(v); };
+    const reject = (e) => { clearTimeout(cutoff); rejectOnce(e); };
     let url;
     try { url = new URL(rawUrl); } catch { return reject(new Error('Invalid URL')); }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return reject(new Error('Only http(s) URLs are allowed'));
@@ -313,7 +323,7 @@ function downloadUrl(rawUrl, maxBytes, timeoutMs = 20000, redirectsLeft = 5) {
         if (redirectsLeft <= 0) return reject(new Error('Too many redirects'));
         let next;
         try { next = new URL(res.headers.location, url).href; } catch { return reject(new Error('Bad redirect target')); }
-        return resolve(downloadUrl(next, maxBytes, timeoutMs, redirectsLeft - 1));
+        return resolve(downloadUrl(next, maxBytes, timeoutMs, redirectsLeft - 1, deadline));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error(`Download failed: HTTP ${res.statusCode}`)); }
       const len = Number(res.headers['content-length'] || 0);
@@ -331,6 +341,7 @@ function downloadUrl(rawUrl, maxBytes, timeoutMs = 20000, redirectsLeft = 5) {
       });
       res.on('error', reject);
     });
+    cutoff = setTimeout(() => req.destroy(new Error('Download took too long')), Math.max(1, deadline - Date.now()));
     req.on('timeout', () => req.destroy(new Error('Download timed out')));
     req.on('error', reject);
     req.end();
@@ -1714,6 +1725,8 @@ function createPhoneRemoteServer() {
     async ({ deviceId, path }, { authInfo }) => {
       if (!signaling.presence.isOnline(authInfo.userId, deviceId)) return offline();
       const safePath = confineToBase(path);
+      const release = acquireSlot(authInfo.userId);
+      if (!release) return textResult(BUSY_MESSAGE, true);
       try {
         let buffer;
         try {
@@ -1728,7 +1741,10 @@ function createPhoneRemoteServer() {
         pruneDownloads();
         const token = crypto.randomBytes(24).toString('base64url');
         const name = safePath.split('/').pop() || 'file';
-        pendingDownloads.set(token, { userId: authInfo.userId, buffer, name, expiresAt: Date.now() + DOWNLOAD_TTL_MS });
+        // An account's oldest unfetched file is dropped to make room for a new one.
+        if (!storeDownload(pendingDownloads, token, { userId: authInfo.userId, buffer, name, expiresAt: Date.now() + DOWNLOAD_TTL_MS })) {
+          return textResult('The server is holding too many files for download right now. Try again in a few minutes.', true);
+        }
         const downloadUrl = `${authInfo.baseUrl}/mcp/download/${token}`;
         return textResult({
           download_url: downloadUrl,
@@ -1739,6 +1755,8 @@ function createPhoneRemoteServer() {
         });
       } catch (e) {
         return textResult(e.message, true);
+      } finally {
+        release();
       }
     }
   );
@@ -1858,24 +1876,30 @@ function createPhoneRemoteServer() {
     async ({ deviceId, url, name, folder }, { authInfo }) => {
       if (!signaling.presence.isOnline(authInfo.userId, deviceId)) return offline();
       if (!url || !/^https?:\/\//i.test(String(url))) return textResult('Provide a valid http(s) URL.', true);
-      let fetched;
+      const release = acquireSlot(authInfo.userId);
+      if (!release) return textResult(BUSY_MESSAGE, true);
       try {
-        fetched = await downloadUrl(String(url), MAX_TRANSFER_BYTES);
-      } catch (e) {
-        return textResult(`Couldn't fetch that URL: ${e.message}`, true);
-      }
-      if (!fetched.buffer.length) return textResult('The downloaded file is empty.', true);
-      const fileName = String(name || fetched.urlName || 'file').replace(/[/\\]/g, '').trim() || 'file';
-      const destFolder = confineToBase(
-        folder
-          ? (String(folder).startsWith('/') ? folder : `${PHONE_BASE}/${folder}`)
-          : `${PHONE_BASE}/Download`
-      );
-      try {
-        const dest = await signaling.uploadToPhone(authInfo.userId, deviceId, `${destFolder}/${fileName}`, fetched.buffer);
-        return textResult(`Downloaded ${fetched.buffer.length} bytes and saved to ${dest} on the phone.`);
-      } catch (e) {
-        return textResult(e.message, true);
+        let fetched;
+        try {
+          fetched = await downloadUrl(String(url), MAX_TRANSFER_BYTES);
+        } catch (e) {
+          return textResult(`Couldn't fetch that URL: ${e.message}`, true);
+        }
+        if (!fetched.buffer.length) return textResult('The downloaded file is empty.', true);
+        const fileName = String(name || fetched.urlName || 'file').replace(/[/\\]/g, '').trim() || 'file';
+        const destFolder = confineToBase(
+          folder
+            ? (String(folder).startsWith('/') ? folder : `${PHONE_BASE}/${folder}`)
+            : `${PHONE_BASE}/Download`
+        );
+        try {
+          const dest = await signaling.uploadToPhone(authInfo.userId, deviceId, `${destFolder}/${fileName}`, fetched.buffer);
+          return textResult(`Downloaded ${fetched.buffer.length} bytes and saved to ${dest} on the phone.`);
+        } catch (e) {
+          return textResult(e.message, true);
+        }
+      } finally {
+        release();
       }
     }
   );
@@ -1898,6 +1922,26 @@ function setupMcpRoutes(app) {
     next();
   };
 
+  // A file being uploaded sits in memory until it reaches the phone, so only a
+  // few may be in flight per account and for the whole server. The check runs
+  // before the body is read, so a refused caller never sends the file.
+  // `userOf` returns undefined for an unknown link: the link check answers that.
+  const holdSlot = (userOf) => (req, res, next) => {
+    const userId = userOf(req);
+    if (!userId) return next();
+    const release = acquireSlot(userId);
+    if (!release) return res.status(429).json({ ok: false, error: BUSY_MESSAGE });
+    req.slotRelease = release;
+    // A caller that leaves before the body arrives frees the slot at once; once
+    // the handler below owns the body, it frees the slot when it is done.
+    res.on('close', () => { if (!req.slotBusy) release(); });
+    next();
+  };
+  const ownSlot = (handler) => async (req, res) => {
+    req.slotBusy = true;
+    try { await handler(req, res); } finally { req.slotRelease?.(); }
+  };
+
   const requireOnlinePhone = (req, res, next) => {
     const deviceId = String(req.query.deviceId || '');
     if (!deviceId) return res.status(400).json({ ok: false, error: 'deviceId required' });
@@ -1908,7 +1952,7 @@ function setupMcpRoutes(app) {
   };
 
   // One-time upload target for send_local_file
-  app.post('/mcp/upload/:token', claimUploadLink, readFile, async (req, res) => {
+  app.post('/mcp/upload/:token', holdSlot((req) => pendingUploads.get(req.params.token)?.userId), claimUploadLink, readFile, ownSlot(async (req, res) => {
     const { upload } = req;
     const bytes = req.body;
     if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
@@ -1923,10 +1967,10 @@ function setupMcpRoutes(app) {
     } catch (e) {
       res.status(502).json({ ok: false, error: e.message });
     }
-  });
+  }));
 
   // Browser dashboard upload
-  app.post('/api/phone-files/upload', requireHeaderAuth, requireOnlinePhone, readFile, async (req, res) => {
+  app.post('/api/phone-files/upload', requireHeaderAuth, requireOnlinePhone, holdSlot((req) => req.userId), readFile, ownSlot(async (req, res) => {
     const deviceId = String(req.query.deviceId);
     const dest = confineToBase(String(req.query.path || ''));
     const bytes = req.body;
@@ -1942,7 +1986,7 @@ function setupMcpRoutes(app) {
     } catch (e) {
       res.status(502).json({ ok: false, error: e.message });
     }
-  });
+  }));
 
   // Browser HTML face of upload token
   app.get('/mcp/upload/:token', (req, res) => {

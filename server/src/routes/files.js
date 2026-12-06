@@ -36,7 +36,69 @@ const storage = multer.diskStorage({
   },
   filename: (req, file, cb) => cb(null, file.originalname),
 });
-const upload = multer({ storage, limits: { fileSize: 4 * 1024 * 1024 * 1024 } });
+const MB = 1024 * 1024;
+// What one account may store, and how much free space the disk must keep for
+// everything else on it (the database, Docker, logs).
+const USER_QUOTA_BYTES = (Number(process.env.USER_QUOTA_MB) || 2048) * MB;
+const MIN_FREE_BYTES = (process.env.MIN_FREE_MB === undefined ? 1024 : Number(process.env.MIN_FREE_MB) || 0) * MB;
+const upload = multer({ storage, limits: { fileSize: 4 * 1024 * 1024 * 1024, files: 100 } });
+
+/** Bytes of regular files under dir (links are not followed). */
+async function dirBytes(dir) {
+  let total = 0;
+  const stack = [dir];
+  while (stack.length) {
+    const cur = stack.pop();
+    let entries;
+    try { entries = await fs.promises.readdir(cur, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      const full = path.join(cur, e.name);
+      if (e.isDirectory()) stack.push(full);
+      else if (e.isFile()) {
+        try { total += (await fs.promises.stat(full)).size; } catch { /* removed meanwhile */ }
+      }
+    }
+  }
+  return total;
+}
+
+// Bytes promised to uploads that are still arriving, per account, so several
+// at once cannot each pass the check and together overshoot it.
+const incoming = new Map();
+
+/**
+ * Refuse an upload that will not fit, before its body is read. The size comes
+ * from Content-Length, which the server enforces: a body longer than it
+ * declared is cut off.
+ */
+async function checkRoom(req, res, next) {
+  try {
+    const declared = Number(req.headers['content-length']);
+    if (!Number.isFinite(declared) || declared <= 0) {
+      return res.status(411).json({ error: 'Content-Length is required for uploads.' });
+    }
+    const used = await dirBytes(userDir(req.userId));
+    const pending = incoming.get(req.userId) || 0;
+    if (used + pending + declared > USER_QUOTA_BYTES) {
+      const left = Math.max(0, USER_QUOTA_BYTES - used - pending);
+      return res.status(413).json({
+        error: `Storage quota exceeded: this account may store ${Math.round(USER_QUOTA_BYTES / MB)} MB and has ${Math.round(left / MB)} MB left. Delete some files first.`,
+      });
+    }
+    let free = Infinity;
+    try { const s = fs.statfsSync(ROOT_DIR); free = s.bavail * s.bsize; } catch { /* unknown: allow */ }
+    if (free - declared < MIN_FREE_BYTES) {
+      return res.status(507).json({ error: 'The server is almost out of disk space. Try again later.' });
+    }
+    incoming.set(req.userId, pending + declared);
+    // 'close' fires when the response ends or the connection drops, either way.
+    res.on('close', () => {
+      const left = (incoming.get(req.userId) || 0) - declared;
+      if (left > 0) incoming.set(req.userId, left); else incoming.delete(req.userId);
+    });
+    next();
+  } catch (err) { next(err); }
+}
 
 function statOrThrow(fp) {
   try { return fs.statSync(fp); }
@@ -113,8 +175,15 @@ function setupFileRoutes(app) {
     } catch (err) { next(err); }
   });
 
-  r.post('/files/upload', upload.array('files'), (req, res) => {
+  r.post('/files/upload', checkRoom, upload.array('files'), (req, res) => {
     res.json({ success: true, files: req.files.map(f => f.originalname) });
+  });
+
+  // How much of the quota this account has used.
+  r.get('/files/quota', async (req, res, next) => {
+    try {
+      res.json({ used: await dirBytes(userDir(req.userId)), quota: USER_QUOTA_BYTES });
+    } catch (err) { next(err); }
   });
 
   r.delete('/files', (req, res, next) => {

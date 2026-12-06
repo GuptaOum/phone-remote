@@ -50,6 +50,25 @@ function isRedirectUriAllowed(client, redirectUri) {
   return isSafeRedirectUri(redirectUri) && client.redirect_uris.includes(redirectUri);
 }
 
+// Anyone can register an OAuth client with any name and return address, so the
+// consent page cannot take either at face value. Return addresses on these
+// hosts (and their subdomains), and local tools listening on this computer,
+// keep the one-click approval; everything else needs an explicit "I trust
+// this" confirmation. Add more with OAUTH_TRUSTED_REDIRECT_HOSTS=host1,host2.
+const TRUSTED_HOSTS = (process.env.OAUTH_TRUSTED_REDIRECT_HOSTS || 'claude.ai,claude.com')
+  .split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** Where approval sends the user, and whether that is a known destination. */
+function describeRedirect(redirectUri) {
+  let url;
+  try { url = new URL(redirectUri); } catch { return { host: '', trusted: false }; }
+  const host = url.hostname.toLowerCase();
+  const trusted = (url.protocol === 'https:' && TRUSTED_HOSTS.some((h) => host === h || host.endsWith(`.${h}`)))
+    || (url.protocol === 'http:' && LOOPBACK_HOSTS.has(host));
+  return { host: url.host || url.protocol, trusted };
+}
+
 function createCode({ clientId, userId, tokenVersion, redirectUri, codeChallenge, codeChallengeMethod }) {
   const code = crypto.randomBytes(32).toString('base64url');
   codes.set(code, {
@@ -82,4 +101,4 @@ setInterval(() => {
   for (const [code, entry] of codes) if (now > entry.expiresAt) codes.delete(code);
 }, 5 * 60_000).unref();
 
-module.exports = { registerClient, getClient, isRedirectUriAllowed, createCode, consumeCode, verifyPkce };
+module.exports = { registerClient, getClient, isRedirectUriAllowed, describeRedirect, createCode, consumeCode, verifyPkce };

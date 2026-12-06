@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
-    "test": "node --test test/uiTreeCompact.test.js test/listCollect.test.js test/fileList.test.js test/db.test.js test/upload.test.js test/security.test.js test/session.test.js",
+    "test": "node --test test/uiTreeCompact.test.js test/listCollect.test.js test/fileList.test.js test/db.test.js test/upload.test.js test/security.test.js test/session.test.js test/abuse-limits.test.js",
     "db:generate": "drizzle-kit generate --config=drizzle.pg.config.js && drizzle-kit generate --config=drizzle.sqlite.config.js"
   },
   "dependencies": {

@@ -56,6 +56,19 @@
   .perms li::marker { color: var(--accent2); }
   .row { display: flex; gap: 10px; }
   .row .btn { flex: 1; padding: 11px; }
+  .unverified { color: var(--muted); font-size: 11.5px; font-weight: 400; display: block; margin-top: 4px; }
+  .warn {
+    text-align: left;
+    background: #f59e0b18;
+    border: 1px solid #f59e0b55;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 20px;
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+  .warn label { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; cursor: pointer; }
+  .warn input { margin-top: 3px; }
   .err {
     background: #ef444418;
     border: 1px solid #ef444444;
@@ -71,7 +84,12 @@
 <div class="card" id="card">
   <div class="logo"></div>
   <h1>Connecting <span class="client-name" id="client-name">an app</span></h1>
-  <div class="sub">wants to access your Phone Remote account and control your linked phones.<br>Approving sends you to <strong id="redirect-target"></strong>.</div>
+  <div class="sub">wants to access your Phone Remote account and control your linked phones.<br>Approving sends you to <strong id="redirect-target"></strong>.<span class="unverified" id="unverified" hidden>The app chose its own name, so it is not verified.</span></div>
+  <div class="warn" id="warn" hidden>
+    <strong>This is not a connector we recognise.</strong>
+    Approving gives it full control of your phones for 90 days. Only continue if you started this connection yourself and trust <strong id="warn-host"></strong>.
+    <label><input type="checkbox" id="trust"/> <span>I started this and I trust this app</span></label>
+  </div>
   <div class="account" id="account">
     <span class="account-label">Signed in as</span>
     <span class="account-email" id="account-email">checking…</span>
@@ -123,7 +141,40 @@
       goToLogin();
     } else {
       showAccount(token);
+      loadClient();
     }
+  }
+
+  // Approving needs a verified account and, for an app we do not recognise,
+  // the user's tick. Until the server has answered, the app counts as unknown.
+  let accountOk = false;
+  let appTrusted = false;
+  function updateApprove() {
+    const ticked = document.getElementById('trust')?.checked === true;
+    const btn = document.getElementById('approve-btn');
+    if (btn) btn.disabled = !(accountOk && (appTrusted || ticked));
+  }
+  document.getElementById('trust')?.addEventListener('change', updateApprove);
+
+  // Who is asking. The name is chosen by the app itself, so it is only ever
+  // written as plain text, and it is labelled unverified.
+  async function loadClient() {
+    try {
+      const res = await fetch('/oauth/client-info?client_id=' + encodeURIComponent(clientId) + '&redirect_uri=' + encodeURIComponent(redirectUri));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const info = await res.json();
+      document.getElementById('client-name').textContent = info.client_name || 'an app';
+      document.getElementById('redirect-target').textContent = info.redirect_host;
+      appTrusted = info.trusted === true;
+      document.getElementById('unverified').hidden = appTrusted;
+      document.getElementById('warn').hidden = appTrusted;
+      document.getElementById('warn-host').textContent = info.redirect_host;
+    } catch (e) {
+      showErr('Could not check this app (' + e.message + '). Go back and start the connection again.');
+      appTrusted = false;
+      document.getElementById('warn').hidden = false;
+    }
+    updateApprove();
   }
 
   function goToLogin() {
@@ -145,7 +196,8 @@
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const me = await res.json();
       document.getElementById('account-email').textContent = me.email;
-      approveBtn.disabled = false;
+      accountOk = true;
+      updateApprove();
     } catch (e) {
       document.getElementById('account-email').textContent = 'unknown';
       showErr('Could not verify your account (' + e.message + '). Reload to try again.');
@@ -183,6 +235,8 @@
           code_challenge: codeChallenge,
           code_challenge_method: codeChallengeMethod,
           state,
+          // The server insists on this for apps it does not recognise.
+          confirm_untrusted: !appTrusted && document.getElementById('trust').checked,
         }),
       });
       const data = await res.json();
@@ -190,8 +244,8 @@
       location.href = data.redirect;
     } catch (e) {
       showErr(e.message);
-      btn.disabled = false;
       btn.textContent = 'Approve';
+      updateApprove();
     }
   }
 </script>

@@ -86,7 +86,7 @@ test('bad input to /qr and the token exchange gets an error, not a crash', async
   assert.strictEqual((await fetch(`${base}/qr?url=${'a'.repeat(5000)}`)).status, 400);
   assert.strictEqual((await fetch(`${base}/qr?url=a&url=b`)).status, 400);
 
-  const redirect_uri = 'https://client.example/cb';
+  const redirect_uri = 'https://claude.ai/api/mcp/auth_callback';
   const { client_id } = await (await post('/oauth/register', { redirect_uris: [redirect_uri] })).json();
   const auth = await post('/oauth/authorize', { client_id, redirect_uri, code_challenge: 'x' }, { authorization: `Bearer ${token}` });
   const code = new URL((await auth.json()).redirect).searchParams.get('code');
