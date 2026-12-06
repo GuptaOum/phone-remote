@@ -43,7 +43,7 @@ function pruneUploads() {
 }
 
 // get_file: one-time download URLs
-const DOWNLOAD_TTL_MS = 10 * 60 * 1000;
+const DOWNLOAD_TTL_MS = 5 * 60 * 1000;
 const pendingDownloads = new Map(); // token -> { userId, buffer, name, expiresAt }
 function pruneDownloads() {
   const now = Date.now();

@@ -79,7 +79,7 @@ Use `share_file`: it attaches exactly that file, with no gallery browsing.
 
 1. Put the file on the phone: `send_local_file(name, folder:"Download")` →
    send the file's raw bytes in an HTTP POST to the returned `upload_url`
-   (any HTTP client works; the link is single-use and expires in 10 minutes).
+   (any HTTP client works; the link is single-use and expires in 5 minutes).
    Small files can go inline with `send_file(data_base64=...)` (≤ 18 MB).
 2. `share_file` it, as above.
 
