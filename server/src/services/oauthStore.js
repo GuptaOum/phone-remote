@@ -64,7 +64,8 @@ function describeRedirect(redirectUri) {
   let url;
   try { url = new URL(redirectUri); } catch { return { host: '', trusted: false }; }
   const host = url.hostname.toLowerCase();
-  const trusted = (url.protocol === 'https:' && TRUSTED_HOSTS.some((h) => host === h || host.endsWith(`.${h}`)))
+  // The Claude desktop app returns through claude://claude.ai/..., so its own scheme counts too.
+  const trusted = ((url.protocol === 'https:' || url.protocol === 'claude:') && TRUSTED_HOSTS.some((h) => host === h || host.endsWith(`.${h}`)))
     || (url.protocol === 'http:' && LOOPBACK_HOSTS.has(host));
   return { host: url.host || url.protocol, trusted };
 }
