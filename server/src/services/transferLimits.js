@@ -27,9 +27,26 @@ const TOTAL_TIMEOUT_MS = Number(process.env.TRANSFER_TOTAL_TIMEOUT_MS) || 10 * 6
 
 const active = new Map(); // userId -> running transfers
 let activeTotal = 0;
+let draining = false;
+
+/** Server is shutting down: no new transfers start, running ones may finish. */
+function startDraining() { draining = true; }
+
+/** Resolves when no transfer is running, or after maxMs, whichever is first. */
+function waitForIdle(maxMs) {
+  const deadline = Date.now() + maxMs;
+  return new Promise((resolve) => {
+    const check = () => {
+      if (activeTotal === 0 || Date.now() >= deadline) return resolve(activeTotal === 0);
+      setTimeout(check, 100);
+    };
+    check();
+  });
+}
 
 /** Take a transfer slot; returns a release function, or null when none is free. */
 function acquireSlot(userId) {
+  if (draining) return null;
   const mine = active.get(userId) || 0;
   if (mine >= MAX_ACTIVE_PER_USER || activeTotal >= MAX_ACTIVE_TOTAL) return null;
   active.set(userId, mine + 1);
@@ -72,4 +89,4 @@ function sweepExpired(map) {
   for (const [token, d] of map) if (d.expiresAt < now) map.delete(token);
 }
 
-module.exports = { acquireSlot, storeDownload, sweepExpired, TOTAL_TIMEOUT_MS };
+module.exports = { acquireSlot, storeDownload, sweepExpired, startDraining, waitForIdle, TOTAL_TIMEOUT_MS };

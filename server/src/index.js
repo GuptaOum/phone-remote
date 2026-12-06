@@ -13,6 +13,7 @@ const { setupAuthRoutes } = require('./routes/auth');
 const { setupFileRoutes } = require('./routes/files');
 const { setupOAuthRoutes } = require('./routes/oauth');
 const { setupMcpRoutes } = require('./routes/mcp');
+const { startDraining, waitForIdle } = require('./services/transferLimits');
 const { errorHandler } = require('./middleware/errorHandler');
 const { logger } = require('./middleware/logger');
 
@@ -111,17 +112,22 @@ async function main() {
   // live. Close every socket right away (1012 = service restart) so phones and
   // browsers reconnect at once — through nginx, to the new instance.
   let stopping = false;
-  const shutdown = (sig) => {
+  const shutdown = async (sig) => {
     if (stopping) return;
     stopping = true;
-    console.log(`👋 ${sig}: closing ${wss.clients.size} socket(s), shutting down`);
+    // Let transfers that are already running finish first (new ones are
+    // refused). The deploy gives this container 15 s to stop, so the wait stays
+    // short: 6 s here, then at most 7 s below.
+    startDraining();
+    const idle = await waitForIdle(6000);
+    console.log(`👋 ${sig}: ${idle ? 'transfers finished' : 'transfers still running'}, closing ${wss.clients.size} socket(s), shutting down`);
     server.close(() => process.exit(0));
     wss.clients.forEach((ws) => {
       try { ws.close(1012, 'server restart'); } catch { /* already gone */ }
     });
     setTimeout(() => wss.clients.forEach((ws) => ws.terminate()), 2000).unref();
     server.closeIdleConnections?.();
-    setTimeout(() => process.exit(0), 8000).unref();
+    setTimeout(() => process.exit(0), 7000).unref();
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
