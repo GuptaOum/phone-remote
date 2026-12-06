@@ -21,6 +21,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
   bool _notifGranted = false;
   bool _batteryGranted = false;
   bool _usageGranted = false;
+  bool _contactsGranted = false; // optional: only find_contact needs it
 
   @override
   void initState() {
@@ -44,6 +45,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     final camera   = await Permission.camera.isGranted;
     final storage  = await Permission.manageExternalStorage.isGranted;
     final location = await Permission.locationWhenInUse.isGranted;
+    final contacts = await Permission.contacts.isGranted;
     bool a11y = false, notif = false, battery = false, usage = false;
     try {
       a11y = await _ch.invokeMethod('isAccessibilityEnabled') ?? false;
@@ -66,12 +68,18 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
         _notifGranted    = notif;
         _batteryGranted  = battery;
         _usageGranted    = usage;
+        _contactsGranted = contacts;
       });
     }
   }
 
   Future<void> _requestCamera() async {
     await Permission.camera.request();
+    _checkAll();
+  }
+
+  Future<void> _requestContacts() async {
+    await Permission.contacts.request();
     _checkAll();
   }
 
@@ -243,6 +251,15 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                       onTap: _openUsageAccess,
                       onTurnOff: _openUsageAccess,
                       opensSettings: true,
+                    ),
+                    const SizedBox(height: 12),
+                    _PermissionTile(
+                      icon: Icons.contacts_outlined,
+                      title: 'Safety 8',
+                      description: 'Contacts (find a number by name)',
+                      granted: _contactsGranted,
+                      onTap: _requestContacts,
+                      onTurnOff: _openAppPermissions,
                     ),
                   ],
                 ),
