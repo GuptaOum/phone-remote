@@ -41,6 +41,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        E2e.init(this)
 
         // ── Event channel — streams WebSocket messages from Kotlin service to Flutter ──
         EventChannel(engine.dartExecutor.binaryMessenger, "com.phoneremote/events")
@@ -164,6 +165,37 @@ class MainActivity : FlutterActivity() {
                     val json = call.argument<String>("json") ?: ""
                     ConnectionForegroundService.instance?.send(json)
                     result.success(null)
+                    return@setMethodCallHandler
+                }
+                // ── End-to-end encryption (E2e.kt) ──
+                "e2eStatus" -> {
+                    result.success(E2e.status())
+                    return@setMethodCallHandler
+                }
+                "e2ePairStart" -> {
+                    E2e.pairStart()
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+                "e2ePairConfirm" -> {
+                    E2e.pairConfirm(call.argument<Boolean>("match") == true)
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+                "e2ePairCancel" -> {
+                    E2e.pairCancel()
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+                "e2eRemove" -> {
+                    E2e.remove(call.argument<String>("id") ?: "")
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+                "e2eSetPrivate" -> {
+                    val done = E2e.setPrivate(call.argument<Boolean>("on") == true)
+                    if (done) ConnectionForegroundService.instance?.onPrivateModeChanged()
+                    result.success(done)
                     return@setMethodCallHandler
                 }
                 "requestBatteryOptimization" -> {

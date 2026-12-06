@@ -1,0 +1,63 @@
+# End-to-end encryption
+
+A browser and a phone can be **paired**. From then on, what passes between them is encrypted with keys only those two devices have. The server in the middle still delivers every message, but can no longer read or change one without being noticed.
+
+| | Not paired | Paired | Paired, Private mode on |
+|---|---|---|---|
+| Server can read files, typing, location, screenshots sent to this dashboard | Yes | No | No |
+| Server can join the live screen or camera video | Yes | No | No |
+| A hacked server can send commands to the phone | Yes | Yes | **No** |
+| AI agents (MCP) work | Yes | Yes | No |
+
+AI agents need the server to read the phone's answers, so that path cannot be end-to-end encrypted. **Private mode** is the choice between the two: while it is on, the phone refuses everything that is not encrypted.
+
+## How it works
+
+Only standard building blocks, built into the browser (WebCrypto) and Android (JCA): P-256 ECDH, HKDF-SHA256, HMAC-SHA256, AES-256-GCM.
+
+**Keys.** Each browser and each phone makes one long-term key pair. The browser's private key is non-extractable (IndexedDB); the phone's is stored encrypted under a key held by the Android Keystore.
+
+**Pairing.** Both screens show a six-digit code, and the user checks that they match.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant S as Server (not trusted)
+    participant P as Phone
+    Note over P: user taps "Pair a browser"
+    B->>P: commit = H(browser key, nonce B)
+    P->>B: phone key, nonce P
+    B->>P: browser key, nonce B
+    Note over B,P: code = H(device, both keys, both nonces) mod 1,000,000
+    Note over B,P: the user compares and confirms on both
+```
+
+A server that swaps the keys makes the codes differ. It cannot search for keys that give equal codes, because the browser commits to its key and nonce before the phone reveals its own, and the phone allows one attempt each time the user starts pairing. That leaves a one-in-a-million guess. While pairing is open, the phone ignores remote taps, so the server cannot press "They match" itself.
+
+**Session.** Every connection makes fresh one-time keys. The session keys come from four ECDH results (long-term and one-time keys of both sides, the same shape as Noise KK). The long-term keys prove who is there; the one-time keys mean that a key stolen later does not open recorded traffic.
+
+**Messages.** Each direction has its own AES-256-GCM key. The nonce is a counter that must increase, and the session and direction are authenticated with each message, so replayed, reordered, reflected or altered messages are refused.
+
+**Video.** WebRTC already encrypts media, but trusts whoever delivers the key fingerprints (in the SDP). Paired devices encrypt the SDP, so the server cannot put itself in the middle of the call.
+
+**No way back.** A paired browser never falls back to plain messages, whatever the server says. If the handshake fails it shows an error.
+
+## What it does not protect
+
+- **The dashboard's own code comes from the server.** A hacked server could send a page that leaks what you see. This is true of every web app; only an installed client would fix it.
+- **Who and when.** The server still sees that you are connected, message sizes and timing, and when a stream starts.
+- **Without Private mode**, the phone still obeys the server's ordinary (AI agent) commands.
+- **Availability.** The server can always refuse to deliver.
+- **A stolen unlocked phone or computer**, or malware on either.
+
+The design uses standard primitives but has not been reviewed by an outside cryptographer.
+
+## Code and tests
+
+| | |
+|---|---|
+| Browser | `client/src/e2e/` (`crypto.js` primitives, `channel.js` protocol, `store.js` keys) |
+| Phone | `E2eCrypto.java` primitives, `E2e.kt` protocol, keys and Private mode |
+| Server | `e2e` and `e2e_hs` in `server/src/services/signaling.js`: relay only |
+
+`npm test` in `client/` compiles the phone's actual Java and runs it against the browser's code (needs a JDK), then attacks the channel from the server's position. `server/test/e2e-relay.test.js` covers the relay and Private mode.

@@ -10,6 +10,7 @@ import '../services/touch_service.dart';
 import '../services/file_service.dart';
 import '../services/location_service.dart';
 import '../services/auth_service.dart';
+import 'encryption_screen.dart';
 import 'files_screen.dart';
 import 'login_screen.dart';
 import 'setup_screen.dart';
@@ -325,6 +326,14 @@ class _HomeScreenState extends State<HomeScreen>
               style: const TextStyle(fontSize: 15)),
         ]),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.lock_outline),
+            tooltip: 'Encryption',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const EncryptionScreen()),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.security_outlined),
             tooltip: 'Permissions',

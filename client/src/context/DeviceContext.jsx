@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from './AuthContext';
+import { E2eChannel } from '../e2e/channel';
+import { store as e2eStore } from '../e2e/store';
 
 const DeviceContext = createContext(null);
 
@@ -22,8 +24,13 @@ export function DeviceProvider({ children }) {
   const [phoneOnline, setPhoneOnline] = useState(false);
   const [screenSize, setScreenSize] = useState({ width: 1080, height: 1920 });
   const [lastLocation, setLastLocation] = useState(null);
+  // End-to-end encryption with the selected phone, for the header badge.
+  const [e2e, setE2e] = useState({ status: 'off', required: false, reason: null, pairing: null });
+  const [phoneInfo, setPhoneInfo] = useState({ e2e: false, privateMode: false });
+  const [epoch, setEpoch] = useState(0); // bump to reconnect after pairing changes
 
   const socketRef = useRef(null);
+  const channelRef = useRef(null);
   const listenersRef = useRef(new Set());
   // ICE servers for WebRTC (STUN + our TURN relay with short-lived
   // credentials), sent by the server on every (re)registration.
@@ -79,6 +86,8 @@ export function DeviceProvider({ children }) {
     // Nothing known about a newly selected device until its socket says so.
     setPhoneOnline(false);
     setLastLocation(null);
+    setPhoneInfo({ e2e: false, privateMode: false });
+    setE2e({ status: 'off', required: e2eStore.marked(selectedDeviceId), reason: null, pairing: null });
 
     if (!token || !selectedDeviceId) {
       setWsStatus('disconnected');
@@ -89,6 +98,30 @@ export function DeviceProvider({ children }) {
     let reconnectTimeout = null;
     let pingInterval = null;
     let lastMessageAt = Date.now();
+
+    const channel = new E2eChannel({
+      deviceId: selectedDeviceId,
+      store: e2eStore,
+      send: (obj) => {
+        const ws = socketRef.current;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+        ws.send(JSON.stringify(obj));
+        return true;
+      },
+      deliver: (msg, bytes) => {
+        if (!active) return;
+        if (msg.type === 'location') setLastLocation(msg);
+        if (msg.type === 'screenshot_result') {
+          emit({ type: 'binary_frame', typeByte: 0x03, payload: bytes, blob: new Blob([bytes], { type: 'image/jpeg' }) });
+        } else {
+          emit(msg.type === 'pf_chunk' ? { ...msg, bytes } : msg);
+        }
+      },
+      onChange: () => setE2e({
+        status: channel.status, required: channel.required, reason: channel.reason, pairing: channel.pairing,
+      }),
+    });
+    channelRef.current = channel;
 
     const scheduleReconnect = () => {
       if (!active || reconnectTimeout) return;
@@ -121,6 +154,7 @@ export function DeviceProvider({ children }) {
         if (!active || socketRef.current !== ws) return;
         lastMessageAt = Date.now();
         if (event.data instanceof ArrayBuffer) {
+          if (channel.required) return; // pictures come encrypted, or not at all
           const bytes = new Uint8Array(event.data);
           const typeByte = bytes[0];
           // Ack live frames on arrival: the server holds back new frames
@@ -141,6 +175,13 @@ export function DeviceProvider({ children }) {
           console.error('WebSocket parse error:', e);
           return;
         }
+        if (msg.type === 'e2e' || msg.type === 'e2e_hs' || (msg.type === 'rtc_answer' && channel.required)) {
+          channel.receive(msg);
+          return;
+        }
+        // Paired: anything else the server says in the clear is not from the phone.
+        if (!channel.acceptsPlain(msg.type)) return;
+
         if (msg.type === 'auth_ok') {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'register', role: 'browser', deviceId: selectedDeviceId, frameAck: true }));
@@ -151,20 +192,35 @@ export function DeviceProvider({ children }) {
           logoutRef.current?.();
           return;
         } else if (msg.type === 'phone_connected') {
-          setPhoneOnline(true);
+          setPhoneInfo({ e2e: !!msg.e2e, privateMode: !!msg.privateMode });
           if (msg.screenW && msg.screenH) {
             setScreenSize({ width: msg.screenW, height: msg.screenH });
           }
+          if (channel.required) {
+            // The pages may talk to the phone only once the line is encrypted.
+            setPhoneOnline(false);
+            channel.connect(() => {
+              if (!active || socketRef.current !== ws) return;
+              setPhoneOnline(true);
+              emit(msg);
+            });
+            return;
+          }
+          setPhoneOnline(true);
+        } else if (msg.type === 'private_mode') {
+          setPhoneInfo((p) => ({ ...p, privateMode: !!msg.on }));
         } else if (msg.type === 'phone_disconnected') {
+          channel.drop();
           setPhoneOnline(false);
           setLastLocation(null);
         } else if (msg.type === 'device_offline') {
           if (!msg.deviceId || msg.deviceId === selectedDeviceId) {
+            channel.drop();
             setPhoneOnline(false);
             setLastLocation(null);
           }
         } else if (msg.type === 'device_online') {
-          if (msg.deviceId === selectedDeviceId) {
+          if (msg.deviceId === selectedDeviceId && !channel.required) {
             setPhoneOnline(true);
           }
         } else if (msg.type === 'rtc_config') {
@@ -180,6 +236,7 @@ export function DeviceProvider({ children }) {
 
       ws.onclose = () => {
         if (!active || socketRef.current !== ws) return;
+        channel.drop();
         setWsStatus('disconnected');
         setPhoneOnline(false);
         emit({ type: '_ws_closed' });
@@ -200,6 +257,7 @@ export function DeviceProvider({ children }) {
         // comes, so report the loss and reconnect ourselves.
         socketRef.current = null;
         try { ws.close(); } catch (_) {}
+        channel.drop();
         setWsStatus('disconnected');
         setPhoneOnline(false);
         emit({ type: '_ws_closed' });
@@ -219,12 +277,18 @@ export function DeviceProvider({ children }) {
       }
       connect();
     };
-    window.addEventListener('online', handleOnline);
-
-    connect();
+    // Not before we know whether this phone is paired: that decides what may
+    // be sent in the clear.
+    channel.load().then(() => {
+      if (!active) return;
+      window.addEventListener('online', handleOnline);
+      connect();
+    });
 
     return () => {
       active = false;
+      channel.close();
+      if (channelRef.current === channel) channelRef.current = null;
       window.removeEventListener('online', handleOnline);
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
       clearInterval(pingInterval);
@@ -232,25 +296,31 @@ export function DeviceProvider({ children }) {
       socketRef.current = null;
       if (ws) ws.close();
     };
-  }, [token, selectedDeviceId, emit]);
+  }, [token, selectedDeviceId, emit, epoch]);
 
-  // Send message helper
-  const sendControl = useCallback((action, data = {}) => {
-    if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-      socketRef.current.send(JSON.stringify({
-        type: 'control',
-        action,
-        ...data,
-      }));
-    }
+  // Send to the phone: encrypted when it is paired with this browser.
+  // `bytes` (file data) can only go encrypted.
+  const sendRaw = useCallback((obj, bytes) => {
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    if (channelRef.current?.required) return channelRef.current.transmit(obj, bytes);
+    ws.send(JSON.stringify(obj));
+    return true;
   }, []);
 
-  const sendRaw = useCallback((obj) => {
-    if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-      socketRef.current.send(JSON.stringify(obj));
-      return true;
-    }
-    return false;
+  const sendControl = useCallback((action, data = {}) => {
+    sendRaw({ type: 'control', action, ...data });
+  }, [sendRaw]);
+
+  const startPairing = useCallback(() => channelRef.current?.startPairing(), []);
+  const cancelPairing = useCallback(() => channelRef.current?.cancelPairing(), []);
+  const confirmPairing = useCallback(async () => {
+    await channelRef.current?.confirmPairing();
+    setEpoch((n) => n + 1);
+  }, []);
+  const unpair = useCallback(async () => {
+    await channelRef.current?.unpair();
+    setEpoch((n) => n + 1);
   }, []);
 
   const getRtcConfig = useCallback(() => ({ iceServers: iceServersRef.current }), []);
@@ -276,6 +346,12 @@ export function DeviceProvider({ children }) {
         sendRaw,
         addListener,
         getRtcConfig,
+        e2e,
+        phoneInfo,
+        startPairing,
+        confirmPairing,
+        cancelPairing,
+        unpair,
       }}
     >
       {children}

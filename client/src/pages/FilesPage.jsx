@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
+import { uploadSealed } from '../e2e/upload';
 import {
   Smartphone,
   UploadCloud,
@@ -85,7 +86,7 @@ function getFileIcon(name, isDir) {
 
 export default function FilesPage() {
   const { token, api } = useAuth();
-  const { selectedDeviceId, phoneOnline, sendRaw, addListener } = useDevice();
+  const { selectedDeviceId, phoneOnline, sendRaw, addListener, e2e } = useDevice();
 
   // Primary navigation: two segregated main sections
   // 'phone-explorer' = Phone Storage Explorer
@@ -203,12 +204,20 @@ export default function FilesPage() {
         case 'pf_chunk': {
           const dl = activeDownloadsRef.current.get(msg.id);
           if (dl) {
-            dl.parts[msg.index] = Uint8Array.from(atob(msg.data), (c) => c.charCodeAt(0));
+            dl.parts[msg.index] = msg.bytes || Uint8Array.from(atob(msg.data), (c) => c.charCodeAt(0));
             dl.total = msg.total || 1;
             const pct = Math.round(((msg.index + 1) / dl.total) * 100);
             setDownloadProgress({ id: msg.id, name: dl.name, percent: pct });
 
             if (msg.done) {
+              // A lost piece would save a broken file without saying so.
+              for (let i = 0; i < dl.total; i++) {
+                if (dl.parts[i]) continue;
+                activeDownloadsRef.current.delete(msg.id);
+                setDownloadProgress(null);
+                alert(`Part of "${dl.name}" was lost on the way. Download it again.`);
+                return;
+              }
               const totalLen = dl.parts.reduce((sum, p) => sum + (p ? p.length : 0), 0);
               const bytes = new Uint8Array(totalLen);
               let offset = 0;
@@ -236,6 +245,7 @@ export default function FilesPage() {
         }
 
         case 'pf_error':
+          if (String(msg.id).startsWith('up-')) break; // the transfer list shows it
           setLoadingPhone(false);
           if (activeDownloadsRef.current.has(msg.id)) {
             activeDownloadsRef.current.delete(msg.id);
@@ -278,8 +288,13 @@ export default function FilesPage() {
 
     setTransfers((prev) => [newTransfer, ...prev]);
 
+    const showProgress = (pct) => setTransfers((prev) =>
+      prev.map((t) => (t.id === transferId ? { ...t, progress: pct } : t))
+    );
+
     try {
-      await new Promise((resolve, reject) => {
+      if (e2e.required) await uploadSealed({ file, path: destPath, send: sendRaw, addListener, onProgress: showProgress });
+      else await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const url = `/api/phone-files/upload?deviceId=${encodeURIComponent(selectedDeviceId)}&path=${encodeURIComponent(destPath)}`;
         xhr.open('POST', url);
@@ -289,10 +304,7 @@ export default function FilesPage() {
 
         xhr.upload.onprogress = (e) => {
           if (e.lengthComputable) {
-            const pct = Math.round((e.loaded / e.total) * 100);
-            setTransfers((prev) =>
-              prev.map((t) => (t.id === transferId ? { ...t, progress: pct } : t))
-            );
+            showProgress(Math.round((e.loaded / e.total) * 100));
           }
         };
 

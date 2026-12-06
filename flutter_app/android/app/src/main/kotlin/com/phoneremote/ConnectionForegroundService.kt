@@ -74,7 +74,8 @@ class ConnectionForegroundService : Service() {
                 if (loc.hasSpeed()) put("speed", loc.speed)
                 put("timestamp", System.currentTimeMillis())
             }
-            send(json.toString())
+            E2e.confirmedSessions().forEach { sealTo(it, json.toString()) }
+            send(json.toString()) // dropped in Private mode
         }
         @Deprecated("Deprecated in API level 29")
         override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
@@ -108,6 +109,7 @@ class ConnectionForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        E2e.init(this)
         createChannel()
         client = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -255,7 +257,18 @@ class ConnectionForegroundService : Service() {
                     if (webSocket !== ws) return@post
                     try {
                         val json = JSONObject(text)
-                        when (json.optString("type")) {
+                        val type = json.optString("type")
+                        if (type == "e2e_hs") {
+                            E2e.onHandshake(json, deviceId) { wire(it) }
+                            return@post
+                        }
+                        if (type == "e2e") {
+                            handleSealed(json)
+                            return@post
+                        }
+                        val sealedOffer = type == "rtc_offer" && openOffer(json)
+                        if (!E2e.acceptsPlain(type, sealedOffer)) return@post
+                        when (type) {
                             "auth_ok" -> {
                                 isAlive = true
                                 updateNotification("Connected", serverUrl)
@@ -279,8 +292,9 @@ class ConnectionForegroundService : Service() {
                                         "control_ack", "device_status", "ui_tree",
                                         "list_apps", "contacts", "open_url", "open_url_package", "notifications", "paste", "uninstall_app", "app_sizes", "app_settings", "app_usage", "open_settings", "open_file", "share_file", "clipboard","set_clipboard", "replace_text", "set_volume",
                                         "frame_ack", "webrtc_screen", "webrtc_camera",
-                                        "file_media",
+                                        "file_media", "e2e1",
                                     )))
+                                    put("privateMode", E2e.isPrivate)
                                 }
                                 webSocket.send(reg.toString())
                                 // Capture survives a socket blip. Tell the server so a
@@ -491,12 +505,106 @@ class ConnectionForegroundService : Service() {
         reconnectRunnable = null
     }
 
+    /** To the server in the clear. In Private mode only what E2e lets through. */
     fun send(json: String) {
-        ws?.send(json)
+        if (E2e.maySendPlain(json)) wire(json)
     }
 
     private fun sendBinary(bytes: ByteString) {
-        ws?.send(bytes)
+        if (!E2e.isPrivate) ws?.send(bytes)
+    }
+
+    private fun wire(text: String) {
+        ws?.send(text)
+    }
+
+    // ── End-to-end encryption (E2e.kt, docs/E2EE.md) ─────────────────────────
+
+    /** Encrypted, to one browser tab. `bytes` is file or picture data beside the JSON. */
+    private fun sealTo(s: E2e.Session, json: String, bytes: ByteArray = ByteArray(0), len: Int = bytes.size) {
+        try {
+            E2e.seal(s, json, bytes, len) { n, box ->
+                wire(JSONObject().put("type", "e2e").put("to", s.tab).put("sid", s.sid).put("n", n).put("box", box).toString())
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("PhoneRemote", "e2e seal: $e")
+        }
+    }
+
+    /** A message only a paired browser can have written. */
+    private fun handleSealed(json: JSONObject) {
+        val s = E2e.session(json.optString("sid"))
+        if (s == null) {
+            // We restarted since: the browser must shake hands again.
+            wire(JSONObject().put("type", "e2e_hs").put("step", "error").put("reason", "no_session")
+                .put("sid", json.optString("sid")).put("to", json.optString("from")).toString())
+            return
+        }
+        val opened = E2e.open(s, json.optLong("n"), json.optString("box"))
+        val msg = JSONObject(opened.json)
+        val fileKey = s.sid + "/" + msg.optString("id")
+        when (msg.optString("type")) {
+            "control" -> if (!E2e.pairingActive()) handleControl(msg)
+            "pf_list", "pf_download", "pf_delete",
+            "pf_upload_start", "pf_upload_chunk", "pf_upload_cancel" -> handlePhoneFiles(msg, s, opened.bytes)
+            "pf_download_cancel" -> if (s.acked.containsKey(msg.optString("id"))) cancelledDownloads.add(fileKey)
+            "pf_chunk_ack" -> synchronized(s.acked) {
+                val id = msg.optString("id")
+                s.acked[id]?.let { s.acked[id] = maxOf(it, msg.optInt("index")) }
+            }
+            "screenshot" -> handleScreenshot(s)
+            "ring" -> handleRing()
+            "flash" -> handleFlash(msg.optInt("count", 3))
+            "hi", "get_location" -> sendLastLocation()
+        }
+    }
+
+    // Tabs whose video offer came encrypted ("kind:tab"): their answer goes back the same way.
+    private val rtcSessions = java.util.concurrent.ConcurrentHashMap<String, E2e.Session>()
+
+    /**
+     * Decrypts a sealed WebRTC offer in place. The SDP holds the fingerprint of
+     * the video's own encryption key, so a server that cannot change it cannot
+     * slip into the call.
+     */
+    private fun openOffer(json: JSONObject): Boolean {
+        val sdp = json.optString("sdp")
+        val kind = if (json.optString("kind") == "camera") "camera" else "screen"
+        val tab = kind + ":" + json.optString("from")
+        rtcSessions.remove(tab)
+        if (!sdp.startsWith(E2e.SEALED_SDP)) return false
+        val parts = sdp.split(":") // e2e1:sid:n:box
+        val s = E2e.session(parts[1]) ?: return false
+        val offer = JSONObject(E2e.open(s, parts[2].toLong(), parts[3]).json)
+        if (offer.optString("type") != "rtc_offer" || offer.optString("kind") != kind) return false
+        json.put("sdp", offer.getString("sdp"))
+        rtcSessions[tab] = s
+        return true
+    }
+
+    private fun sendRtc(text: String) {
+        val o = JSONObject(text)
+        val kind = o.optString("kind")
+        val s = rtcSessions[kind + ":" + o.optString("to")]
+        if (o.optString("type") != "rtc_answer" || s == null) return send(text)
+        val answer = JSONObject().put("type", "rtc_answer").put("kind", kind).put("sdp", o.getString("sdp"))
+        try {
+            E2e.seal(s, answer.toString()) { n, box -> wire(o.put("sdp", "${E2e.SEALED_SDP}${s.sid}:$n:$box").toString()) }
+        } catch (e: Exception) {
+            android.util.Log.e("PhoneRemote", "e2e answer: $e")
+        }
+    }
+
+    /** The user flipped Private mode in the app. */
+    fun onPrivateModeChanged() = handler.post {
+        if (E2e.isPrivate) {
+            // Calls set up before this may not be encrypted end to end.
+            rtcSessions.clear()
+            if (ScreenCaptureService.instance?.isStreaming == true) stopScreenStreaming() else stopScreenRtc()
+            if (CameraForegroundService.instance?.isStreaming == true) stopCamera() else stopCameraRtc()
+        }
+        send(JSONObject().put("type", "private_mode").put("on", E2e.isPrivate).toString())
+        if (!E2e.isPrivate) sendLastLocation()
     }
 
     // ── Live-frame flow control ──────────────────────────────────────────────
@@ -588,7 +696,7 @@ class ConnectionForegroundService : Service() {
     @Volatile private var rtcModeWanted = false
 
     private fun screenRtc(): WebRtcStreamer =
-        rtcScreen ?: WebRtcStreamer(this, WebRtcStreamer.Kind.SCREEN, ::send) { handler.post { applyScreenRoute() } }
+        rtcScreen ?: WebRtcStreamer(this, WebRtcStreamer.Kind.SCREEN, ::sendRtc) { handler.post { applyScreenRoute() } }
             .also { rtcScreen = it }
 
     private fun applyScreenRoute() {
@@ -611,7 +719,7 @@ class ConnectionForegroundService : Service() {
     @Volatile private var camRtcModeWanted = false
 
     private fun cameraRtc(): WebRtcStreamer =
-        rtcCamera ?: WebRtcStreamer(this, WebRtcStreamer.Kind.CAMERA, ::send) { handler.post { applyCameraRoute() } }
+        rtcCamera ?: WebRtcStreamer(this, WebRtcStreamer.Kind.CAMERA, ::sendRtc) { handler.post { applyCameraRoute() } }
             .also { rtcCamera = it }
 
     private fun applyCameraRoute() {
@@ -675,15 +783,22 @@ class ConnectionForegroundService : Service() {
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) return
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
         val lm = locationManager ?: return
-        // Send last known location immediately
+        sendLastLocation()
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-        providers.mapNotNull { lm.getLastKnownLocation(it) }
-            .maxByOrNull { it.accuracy }
-            ?.let { locationListener.onLocationChanged(it) }
         // Request live updates: every 15s or 10m movement
         for (provider in providers) {
             try { lm.requestLocationUpdates(provider, 15_000L, 10f, locationListener) } catch (_: Exception) {}
         }
+    }
+
+    private fun sendLastLocation() {
+        val lm = locationManager ?: return
+        try {
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                .mapNotNull { lm.getLastKnownLocation(it) }
+                .maxByOrNull { it.time }
+                ?.let { locationListener.onLocationChanged(it) }
+        } catch (_: SecurityException) {}
     }
 
     private fun stopLocationUpdates() {
@@ -713,7 +828,7 @@ class ConnectionForegroundService : Service() {
         } catch (e: Exception) {
             out.put("error", e.message ?: "notifications_failed")
         }
-        try { ws?.send(out.toString()) } catch (_: Exception) {}
+        send(out.toString())
     }
 
     /**
@@ -731,7 +846,7 @@ class ConnectionForegroundService : Service() {
         val svc = RemoteAccessibilityService.instance
         if (svc == null) {
             out.put("error", "accessibility_not_enabled")
-            try { ws?.send(out.toString()) } catch (_: Exception) {}
+            send(out.toString())
             return
         }
         refreshScreenSize()
@@ -747,7 +862,7 @@ class ConnectionForegroundService : Service() {
         } catch (e: Exception) {
             out.put("error", e.message ?: "ui_tree_failed")
         }
-        try { ws?.send(out.toString()) } catch (_: Exception) {}
+        send(out.toString())
     }
 
     /**
@@ -809,7 +924,7 @@ class ConnectionForegroundService : Service() {
         field("batteryOptimized") {
             !(getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
         }
-        try { ws?.send(o.toString()) } catch (_: Exception) {}
+        send(o.toString())
     }
 
     /**
@@ -826,7 +941,7 @@ class ConnectionForegroundService : Service() {
             put("ok", ok)
             if (!ok && error != null) put("error", error)
         }
-        try { ws?.send(o.toString()) } catch (_: Exception) {}
+        send(o.toString())
     }
 
     // Normalised coordinates map onto the screen as it is NOW: the size cached
@@ -970,20 +1085,24 @@ class ConnectionForegroundService : Service() {
         }
     }
 
-    private fun handlePhoneFiles(json: JSONObject) {
+    /** `s` is the encrypted session the request came in on (null: in the clear); `bytes` its file data. */
+    private fun handlePhoneFiles(json: JSONObject, s: E2e.Session? = null, bytes: ByteArray? = null) {
         val id = json.optString("id")
+        // A server guessing ids must not reach into an encrypted transfer.
+        val key = if (s == null) id else s.sid + "/" + id
+        fun reply(text: String) = if (s == null) send(text) else sealTo(s, text)
         val work = Runnable {
             try {
                 when (json.optString("type")) {
                     "pf_list" -> {
                         val dir = confinedFile(json.optString("path"))
                         if (dir == null) {
-                            send(pfErr(id, "Access denied: outside shared storage"))
+                            reply(pfErr(id, "Access denied: outside shared storage"))
                             return@Runnable
                         }
                         val path = dir.path
                         if (!dir.exists()) {
-                            send(JSONObject().apply { put("type", "pf_error"); put("id", id); put("error", "Directory not found: $path") }.toString())
+                            reply(JSONObject().apply { put("type", "pf_error"); put("id", id); put("error", "Directory not found: $path") }.toString())
                             return@Runnable
                         }
                         val entries = org.json.JSONArray()
@@ -998,7 +1117,7 @@ class ConnectionForegroundService : Service() {
                                     put("modified", f.lastModified())
                                 })
                             }
-                        send(JSONObject().apply {
+                        reply(JSONObject().apply {
                             put("type", "pf_list_result"); put("id", id)
                             put("path", path); put("entries", entries)
                             // One number per reply so the server can show file times
@@ -1016,18 +1135,18 @@ class ConnectionForegroundService : Service() {
                             val f = confinedFile(paths!!.optString(i))
                             out.put(if (f != null && f.isFile) mediaSeconds(f) else 0)
                         }
-                        send(JSONObject().apply {
+                        reply(JSONObject().apply {
                             put("type", "pf_media_result"); put("id", id); put("d", out)
                         }.toString())
                     }
                     "pf_download" -> {
                         val file = confinedFile(json.optString("path"))
                         if (file == null) {
-                            send(pfErr(id, "Access denied: outside shared storage"))
+                            reply(pfErr(id, "Access denied: outside shared storage"))
                             return@Runnable
                         }
                         if (!file.exists()) {
-                            send(JSONObject().apply { put("type", "pf_error"); put("id", id); put("error", "File not found") }.toString())
+                            reply(JSONObject().apply { put("type", "pf_error"); put("id", id); put("error", "File not found") }.toString())
                             return@Runnable
                         }
                         // Stream from disk in 64KB reads — file.readBytes() held the
@@ -1035,7 +1154,7 @@ class ConnectionForegroundService : Service() {
                         val chunkSize = 65536
                         val fileLen = file.length()
                         if (fileLen == 0L) {
-                            send(JSONObject().apply {
+                            reply(JSONObject().apply {
                                 put("type", "pf_chunk"); put("id", id)
                                 put("index", 0); put("total", 1); put("done", true); put("data", "")
                             }.toString())
@@ -1043,20 +1162,25 @@ class ConnectionForegroundService : Service() {
                         }
                         val total = ((fileLen + chunkSize - 1) / chunkSize).toInt()
                         var index = 0
+                        s?.acked?.put(id, -1)
                         var sent = 0L
                         java.io.FileInputStream(file).use { fis ->
                             val buf = ByteArray(chunkSize)
                             while (sent < fileLen) {
-                                if (cancelledDownloads.remove(id)) return@Runnable
+                                if (cancelledDownloads.remove(key)) return@Runnable
                                 // Backpressure: OkHttp's send() only queues — pushing all
                                 // chunks at once balloons the write queue and stalls/kills
                                 // the socket on big files. Let the queue drain first.
+                                // Encrypted downloads also wait for the browser itself, or
+                                // a slow one would pile the file up on the server.
                                 var waitedMs = 0L
-                                while ((ws?.queueSize() ?: 0L) > 256 * 1024) {
+                                while ((ws?.queueSize() ?: 0L) > 256 * 1024 ||
+                                    (s != null && index - (s.acked[id] ?: -1) > 16)) {
+                                    if (cancelledDownloads.remove(key)) return@Runnable
                                     Thread.sleep(20)
                                     waitedMs += 20
                                     if (waitedMs > 15000) {
-                                        send(pfErr(id, "Download aborted: connection stalled"))
+                                        reply(pfErr(id, "Download aborted: connection stalled"))
                                         return@Runnable
                                     }
                                 }
@@ -1068,12 +1192,13 @@ class ConnectionForegroundService : Service() {
                                 }
                                 if (n <= 0) break
                                 sent += n
-                                send(JSONObject().apply {
+                                val chunk = JSONObject().apply {
                                     put("type", "pf_chunk"); put("id", id)
                                     put("index", index); put("total", total)
                                     put("done", sent >= fileLen)
-                                    put("data", android.util.Base64.encodeToString(if (n == chunkSize) buf else buf.copyOf(n), android.util.Base64.NO_WRAP))
-                                }.toString())
+                                }
+                                if (s != null) sealTo(s, chunk.toString(), buf, n)
+                                else reply(chunk.put("data", android.util.Base64.encodeToString(if (n == chunkSize) buf else buf.copyOf(n), android.util.Base64.NO_WRAP)).toString())
                                 index++
                             }
                         }
@@ -1081,56 +1206,56 @@ class ConnectionForegroundService : Service() {
                     "pf_upload_start" -> {
                         val dest = confinedFile(json.optString("path"))
                         if (dest == null) {
-                            send(pfErr(id, "Access denied: outside shared storage"))
+                            reply(pfErr(id, "Access denied: outside shared storage"))
                             return@Runnable
                         }
                         dest.parentFile?.mkdirs()
                         val tmp = java.io.File(dest.path + ".part")
                         val stream = java.io.BufferedOutputStream(java.io.FileOutputStream(tmp))
-                        discardUpload(id)  // replace any stale session for this id
-                        synchronized(uploadSessions) { uploadSessions[id] = UploadSession(tmp, dest.path, stream) }
-                        touchUpload(id)
+                        discardUpload(key)  // replace any stale session for this id
+                        synchronized(uploadSessions) { uploadSessions[key] = UploadSession(tmp, dest.path, stream) }
+                        touchUpload(key)
                     }
                     "pf_upload_cancel" -> {
                         // Sender aborted (timeout/disconnect) — close and delete the .part now.
-                        discardUpload(id)
+                        discardUpload(key)
                     }
                     "pf_upload_chunk" -> {
-                        val sess = synchronized(uploadSessions) { uploadSessions[id] }
+                        val sess = synchronized(uploadSessions) { uploadSessions[key] }
                         if (sess == null) {
-                            send(JSONObject().apply { put("type", "pf_error"); put("id", id); put("error", "Invalid upload path") }.toString())
+                            reply(JSONObject().apply { put("type", "pf_error"); put("id", id); put("error", "Invalid upload path") }.toString())
                             return@Runnable
                         }
                         val index = json.optInt("index")
                         if (index < sess.nextIndex) {
                             // Duplicate (the sender re-sent after a lost ack) — the bytes
                             // are already on disk, so just re-ack without writing.
-                            send(JSONObject().apply {
+                            reply(JSONObject().apply {
                                 put("type", "pf_upload_chunk_ack"); put("id", id); put("index", index)
                             }.toString())
                             return@Runnable
                         }
                         if (index > sess.nextIndex) {
-                            discardUpload(id)
-                            send(JSONObject().apply { put("type", "pf_error"); put("id", id); put("error", "Chunk ${index} arrived out of order (expected ${sess.nextIndex}) — restart the upload") }.toString())
+                            discardUpload(key)
+                            reply(JSONObject().apply { put("type", "pf_error"); put("id", id); put("error", "Chunk ${index} arrived out of order (expected ${sess.nextIndex}) — restart the upload") }.toString())
                             return@Runnable
                         }
-                        val data = android.util.Base64.decode(json.optString("data"), android.util.Base64.DEFAULT)
+                        val data = bytes ?: android.util.Base64.decode(json.optString("data"), android.util.Base64.DEFAULT)
                         sess.stream.write(data)
                         sess.nextIndex++
-                        touchUpload(id)
+                        touchUpload(key)
                         if (!json.optBoolean("done")) {
                             // Flow control: browser waits for this ack before sending the
                             // next chunk — prevents flooding the WebSocket on large files
                             // (same pattern as pf_chunk_ack on the download path).
-                            send(JSONObject().apply {
+                            reply(JSONObject().apply {
                                 put("type", "pf_upload_chunk_ack")
                                 put("id", id)
                                 put("index", json.optInt("index"))
                             }.toString())
                         }
                         if (json.optBoolean("done")) {
-                            synchronized(uploadSessions) { uploadSessions.remove(id); uploadTouchedAt.remove(id) }
+                            synchronized(uploadSessions) { uploadSessions.remove(key); uploadTouchedAt.remove(key) }
                             sess.stream.close()
                             val final = java.io.File(sess.finalPath)
                             if (final.exists()) final.delete()
@@ -1143,22 +1268,27 @@ class ConnectionForegroundService : Service() {
                             // pickers see it right away instead of whenever the system
                             // next rescans.
                             scanIntoMediaStore(final.path)
-                            send(JSONObject().apply { put("type", "pf_upload_ok"); put("id", id); put("path", sess.finalPath) }.toString())
+                            reply(JSONObject().apply { put("type", "pf_upload_ok"); put("id", id); put("path", sess.finalPath) }.toString())
                         }
                     }
                     "pf_delete" -> {
                         val f = confinedFile(json.optString("path"))
                         if (f == null || f.path == java.io.File(phoneBase).canonicalFile.path) {
                             // Never allow deleting outside the base, or the base root itself
-                            send(pfErr(id, "Access denied"))
+                            reply(pfErr(id, "Access denied"))
                             return@Runnable
                         }
                         if (f.isDirectory) f.deleteRecursively() else f.delete()
-                        send(JSONObject().apply { put("type", "pf_delete_ok"); put("id", id); put("path", f.path) }.toString())
+                        reply(JSONObject().apply { put("type", "pf_delete_ok"); put("id", id); put("path", f.path) }.toString())
                     }
                 }
             } catch (e: Exception) {
-                try { send(JSONObject().apply { put("type", "pf_error"); put("id", id); put("error", e.message ?: "Unknown error") }.toString()) } catch (_: Exception) {}
+                try { reply(JSONObject().apply { put("type", "pf_error"); put("id", id); put("error", e.message ?: "Unknown error") }.toString()) } catch (_: Exception) {}
+            } finally {
+                if (json.optString("type") == "pf_download") {
+                    s?.acked?.remove(id)
+                    cancelledDownloads.remove(key)
+                }
             }
         }
         // Downloads stream for a while — keep them off the ordered worker.
@@ -1993,14 +2123,15 @@ class ConnectionForegroundService : Service() {
         send("""{"type":"camera_stopped"}""")
     }
 
-    private fun handleScreenshot() {
+    private fun handleScreenshot(s: E2e.Session? = null) {
+        fun reply(text: String) = if (s == null) send(text) else sealTo(s, text)
         val svc = RemoteAccessibilityService.instance
         if (svc == null) {
-            send("""{"type":"screenshot_error","reason":"accessibility_not_enabled"}""")
+            reply("""{"type":"screenshot_error","reason":"accessibility_not_enabled"}""")
             return
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            send("""{"type":"screenshot_error","reason":"requires_android_12"}""")
+            reply("""{"type":"screenshot_error","reason":"requires_android_12"}""")
             return
         }
         // If the display timed out mid-session, a capture is just a black
@@ -2018,16 +2149,21 @@ class ConnectionForegroundService : Service() {
                 )
                 wl.acquire(10_000)
             } catch (_: Exception) {}
-            handler.postDelayed({ doCapture(svc) }, 800)
+            handler.postDelayed({ doCapture(svc, s) }, 800)
             return
         }
-        doCapture(svc)
+        doCapture(svc, s)
     }
 
-    private fun doCapture(svc: RemoteAccessibilityService) {
+    private fun doCapture(svc: RemoteAccessibilityService, s: E2e.Session?) {
         svc.captureScreenshot { jpegBytes ->
             if (jpegBytes.isEmpty()) {
-                send("""{"type":"screenshot_error","reason":"capture_failed"}""")
+                val error = """{"type":"screenshot_error","reason":"capture_failed"}"""
+                if (s == null) send(error) else sealTo(s, error)
+                return@captureScreenshot
+            }
+            if (s != null) {
+                sealTo(s, """{"type":"screenshot_result"}""", jpegBytes)
                 return@captureScreenshot
             }
             val payload = ByteArray(jpegBytes.size + 1)
@@ -2196,6 +2332,7 @@ class ConnectionForegroundService : Service() {
 
     override fun onDestroy() {
         instance = null
+        E2e.dropSessions()
         cancelReconnect()
         netCallback?.let {
             try { (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(it) } catch (_: Exception) {}

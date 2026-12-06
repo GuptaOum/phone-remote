@@ -2,6 +2,7 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
+import { EncryptionBadge } from './EncryptionBadge';
 import { Smartphone, Camera, Folder, MapPin, Terminal, Grid, LogOut, ShieldOff } from 'lucide-react';
 
 export function Header() {
@@ -89,6 +90,8 @@ export function Header() {
           <span className={`status-dot ${statusClass}`}></span>
           <span className="status-label">{statusText}</span>
         </div>
+
+        <EncryptionBadge />
 
         <span className="user-email">{email}</span>
 

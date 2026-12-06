@@ -34,6 +34,11 @@ jobs:
         working-directory: client
         run: npm ci && npm run build
 
+      # Runs the phone's Java against the browser's code (the runner has a JDK).
+      - name: Client — end-to-end encryption tests
+        working-directory: client
+        run: npm test
+
       - name: Server — install & syntax check
         working-directory: server
         run: |

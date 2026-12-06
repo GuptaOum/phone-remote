@@ -36,7 +36,7 @@ connections (HTTPS and secure WebSockets):
 The server does not write any of these to a database or disk. The phone's last
 known location is cached in server memory so it can be shown to you, and is
 lost when the server restarts. A file you download from the phone is held in
-server memory for at most 10 minutes behind a one-time link and then discarded;
+server memory for at most 5 minutes behind a one-time link and then discarded;
 upload links also expire after 10 minutes. Standard web-server logs (time,
 address, requested path) are kept for operating and securing the service.
 

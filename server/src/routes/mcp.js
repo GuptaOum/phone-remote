@@ -465,7 +465,13 @@ function createPhoneRemoteServer() {
       idempotentHint: READ_ONLY_TOOLS.has(name),
       openWorldHint: OPEN_WORLD_TOOLS.has(name),
     },
-  }, handler);
+  }, async (args, extra) => {
+    // The phone would ignore it anyway; say why instead of timing out.
+    if (args?.deviceId && signaling.isPrivate(extra.authInfo.userId, args.deviceId)) {
+      return textResult(signaling.PRIVATE_MESSAGE, true);
+    }
+    return handler(args, extra);
+  });
 
   // 1. list_devices
   tool(
@@ -479,6 +485,7 @@ function createPhoneRemoteServer() {
         const size = online ? signaling.getDeviceScreenSize(authInfo.userId, d.id) : null;
         return {
           deviceId: d.id, name: d.name, model: d.model, online,
+          ...(signaling.isPrivate(authInfo.userId, d.id) ? { privateMode: true } : {}),
           screenWidth: size?.screenW ?? null, screenHeight: size?.screenH ?? null,
           lastSeen: d.last_seen ? new Date(d.last_seen).toISOString() : null,
         };

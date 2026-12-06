@@ -236,7 +236,8 @@ See also the [privacy policy](../PRIVACY.md).
 - **Device revocation:** removing a device on the dashboard disconnects it and rejects its old tokens.
 - **MCP / OAuth:** PKCE (S256) is required, redirect URIs must match the registered client, and the approval page shows the signed-in account with a *Switch account* link, so a browser logged in to the wrong account can't silently link it.
 - **TURN:** credentials are short-lived (24 h, HMAC-signed per user), the relay refuses private and loopback destinations, and wrong credentials get `401`.
-- **Transport:** HTTPS/WSS everywhere, and WebRTC media is encrypted end to end (DTLS-SRTP).
+- **Transport:** HTTPS/WSS everywhere, and WebRTC media is always encrypted (DTLS-SRTP).
+- **End-to-end encryption:** a paired browser and phone use keys the server never has. See [E2EE.md](E2EE.md).
 - **Files:** one-time signed URLs for downloads and uploads, with per-account storage roots.
 
 ---

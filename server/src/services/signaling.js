@@ -254,6 +254,22 @@ async function authenticateSocket(token) {
   }
 }
 
+/**
+ * In Private mode the phone itself refuses everything that is not end-to-end
+ * encrypted. The server only remembers it to give a clear answer instead of a
+ * timeout, and to forget the location it had cached.
+ */
+function setPrivateMode(ws, on) {
+  ws.privateMode = on;
+  if (on) accounts.get(ws.userId)?.lastLocation.delete(ws.deviceId);
+}
+
+function isPrivate(userId, deviceId) {
+  return !!getPhoneSocket(userId, deviceId, 'e2e1')?.privateMode;
+}
+
+const PRIVATE_MESSAGE = 'This phone is in Private mode, so only browsers paired with it can control it and AI agents cannot. Ask the user to turn Private mode off in the phone app (the lock at the top) if they want you to use it.';
+
 // Live presence — used by GET /api/devices
 const presence = {
   isOnline(userId, deviceId) {
@@ -383,6 +399,7 @@ function requestFromPhone(userId, deviceId, buildMsg, timeoutMs = 15000, cap = n
 async function uploadToPhone(userId, deviceId, destPath, buffer, timeoutMs = 20000) {
   const phone = getPhoneSocket(userId, deviceId);
   if (!phone) throw new Error('Device is offline');
+  if (isPrivate(userId, deviceId)) throw new Error(PRIVATE_MESSAGE);
   const id = crypto.randomUUID();
   // The whole push is bounded, however slowly the phone (or someone posing as
   // it) answers: the file stays in memory until this returns.
@@ -737,6 +754,7 @@ function setupSignaling(wss, app) {
             if (msg.agent) ws.agent = msg.agent;
             if (Array.isArray(msg.caps) && msg.caps.length) ws.caps = msg.caps;
             if (!Array.isArray(ws.caps)) ws.caps = [];
+            if (msg.agent === 'service') setPrivateMode(ws, msg.privateMode === true);
 
             // Screen metrics: the background service reads the true display
             // bounds; the Flutter UI reports its own window, which excludes the
@@ -818,6 +836,8 @@ function setupSignaling(wss, app) {
                 screenW: ws.screenW,
                 screenH: ws.screenH,
                 model: ws.model,
+                e2e: ws.caps.includes('e2e1'),
+                privateMode: !!ws.privateMode,
               });
               bcast([...acc.browsers], { type: 'device_online', deviceId: ws.deviceId, name: ws.deviceName, model: ws.model });
               console.log(`📱 Phone connected  user=${ws.userId.slice(0, 8)} device=${ws.deviceId.slice(0, 8)} agent=${ws.agent || 'app'} (${ws.model}, ${ws.screenW}×${ws.screenH}) caps=[${ws.caps.join(',') || 'none'}]`);
@@ -859,6 +879,8 @@ function setupSignaling(wss, app) {
                 screenW: p.screenW,
                 screenH: p.screenH,
                 model: p.model,
+                e2e: !!getPhoneSocket(ws.userId, ws.watchId, 'e2e1'),
+                privateMode: isPrivate(ws.userId, ws.watchId),
               }));
               const loc = a.lastLocation.get(ws.watchId);
               if (loc) ws.send(j(loc));
@@ -868,6 +890,30 @@ function setupSignaling(wss, app) {
           }
           break;
         }
+
+        // ── End-to-end encrypted line between one tab and the phone ───────
+        // We only carry it: the contents are sealed with keys we never see
+        // (docs/E2EE.md). e2e_hs is the key exchange, e2e everything after.
+        case 'e2e':
+        case 'e2e_hs': {
+          if (ws.role === 'browser') {
+            const phone = ws.watchId && getPhoneSocket(ws.userId, ws.watchId, 'e2e1');
+            if (phone) phone.send(j({ ...msg, from: ws.id }));
+            else if (msg.type === 'e2e_hs') {
+              ws.send(j({ type: 'e2e_hs', step: 'error', reason: 'unsupported', sid: msg.sid, pid: msg.pid }));
+            }
+          } else if (ws.role === 'phone') {
+            const { to, ...rest } = msg;
+            sendToTab(to, rest);
+          }
+          break;
+        }
+        // The phone's Private mode switch was flipped.
+        case 'private_mode':
+          if (ws.role !== 'phone') return;
+          setPrivateMode(ws, msg.on === true);
+          relayToWatchers({ type: 'private_mode', on: msg.on === true });
+          break;
 
         // ── WebRTC (screen and camera): tab offers, phone answers ─────────
         // One peer per tab per kind (`kind` defaults to screen for older
@@ -1383,5 +1429,5 @@ const bcast = (targets, msg) => {
 module.exports = {
   setupSignaling, presence, revokeDevice, signOutUser,
   sendToPhone, controlPhone, deviceSupports,
-  getLastLocation, getDeviceScreenSize, requestFromPhone, captureScreenshot, uploadToPhone, downloadFromPhone,
+  isPrivate, PRIVATE_MESSAGE, getLastLocation, getDeviceScreenSize, requestFromPhone, captureScreenshot, uploadToPhone, downloadFromPhone,
 };
