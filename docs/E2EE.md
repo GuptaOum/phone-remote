@@ -42,6 +42,19 @@ A server that swaps the keys makes the codes differ. It cannot search for keys t
 
 **No way back.** A paired browser never falls back to plain messages, whatever the server says. If the handshake fails it shows an error.
 
+## Files kept on the server
+
+**PC Server Storage** works without pairing: files are encrypted before they are uploaded, so the server stores them without being able to read them or their names.
+
+- **One random key per account** encrypts everything. The server keeps two locked copies of it: one locked with your **storage password** (PBKDF2-SHA256, 600,000 rounds), one with a 160-bit **recovery code** shown once. It has neither of those, so it cannot open either copy.
+- **Contents.** Each file gets its own key, and is encrypted in 1 MiB pieces with AES-256-GCM. A piece that was changed, moved, removed or taken from another file does not decrypt, and neither does a file the server has renamed.
+- **Names** are encrypted too; the server sees `e1~` and a jumble.
+- **No slipping back.** A browser or phone that has the key never uploads a plain file, and the server refuses plain files from an account that encrypts.
+
+Lose both the password and the recovery code, and the files are gone: nobody can reset them. Use a password you do not use to sign in, because the server does see that one.
+
+The server still sees how many files there are, their sizes and dates, and any folder names. It could also delete a file, or give back an older copy of one. Changing the password with the recovery code does not change the key, so it does not lock out someone who already had it.
+
 ## What it does not protect
 
 - **The dashboard's own code comes from the server.** A hacked server could send a page that leaks what you see. This is true of every web app; only an installed client would fix it.
@@ -59,5 +72,6 @@ The design uses standard primitives but has not been reviewed by an outside cryp
 | Browser | `client/src/e2e/` (`crypto.js` primitives, `channel.js` protocol, `store.js` keys) |
 | Phone | `E2eCrypto.java` primitives, `E2e.kt` protocol, keys and Private mode |
 | Server | `e2e` and `e2e_hs` in `server/src/services/signaling.js`: relay only |
+| Stored files | `client/src/e2e/vault.js`, `VaultCrypto.java` and `Vault.kt`, `/api/files/vault` in `server/src/routes/files.js` |
 
-`npm test` in `client/` compiles the phone's actual Java and runs it against the browser's code (needs a JDK), then attacks the channel from the server's position. `server/test/e2e-relay.test.js` covers the relay and Private mode.
+`npm test` in `client/` compiles the phone's actual Java and runs it against the browser's code (needs a JDK), then attacks the channel from the server's position. `server/test/e2e-relay.test.js` covers the relay and Private mode, `server/test/vault.test.js` the stored files.

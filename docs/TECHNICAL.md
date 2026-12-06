@@ -237,7 +237,7 @@ See also the [privacy policy](../PRIVACY.md).
 - **MCP / OAuth:** PKCE (S256) is required, redirect URIs must match the registered client, and the approval page shows the signed-in account with a *Switch account* link, so a browser logged in to the wrong account can't silently link it.
 - **TURN:** credentials are short-lived (24 h, HMAC-signed per user), the relay refuses private and loopback destinations, and wrong credentials get `401`.
 - **Transport:** HTTPS/WSS everywhere, and WebRTC media is always encrypted (DTLS-SRTP).
-- **End-to-end encryption:** a paired browser and phone use keys the server never has. See [E2EE.md](E2EE.md).
+- **End-to-end encryption:** a paired browser and phone use keys the server never has, and files kept on the server are encrypted before upload. See [E2EE.md](E2EE.md).
 - **Files:** one-time signed URLs for downloads and uploads, with per-account storage roots.
 
 ---

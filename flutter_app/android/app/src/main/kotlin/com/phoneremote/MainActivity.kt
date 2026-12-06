@@ -167,6 +167,29 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                     return@setMethodCallHandler
                 }
+                // ── Encrypted server storage (Vault.kt) ──
+                "vaultId", "vaultUnlock", "vaultLock", "vaultNames", "vaultLockName", "vaultLockFile", "vaultOpenFile" -> {
+                    val ctx = applicationContext
+                    fun arg(name: String) = call.argument<String>(name)!!
+                    Vault.worker.execute {
+                        try {
+                            val value: Any? = when (call.method) {
+                                "vaultId" -> Vault.id(ctx)
+                                "vaultUnlock" -> Vault.unlock(ctx, arg("id"), arg("password"), arg("salt"),
+                                    call.argument<Int>("iterations")!!, arg("key")).let { null }
+                                "vaultLock" -> Vault.lock(ctx).let { null }
+                                "vaultNames" -> Vault.names(ctx, call.argument<List<String>>("names")!!)
+                                "vaultLockName" -> Vault.lockName(ctx, arg("name"))
+                                "vaultLockFile" -> Vault.lockFile(ctx, arg("src"), arg("dst"), arg("locked")).let { null }
+                                else -> Vault.openFile(ctx, arg("src"), arg("dst"), arg("locked")).let { null }
+                            }
+                            runOnUiThread { result.success(value) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("VAULT", e.message, null) }
+                        }
+                    }
+                    return@setMethodCallHandler
+                }
                 // ── End-to-end encryption (E2e.kt) ──
                 "e2eStatus" -> {
                     result.success(E2e.status())

@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "test": "node --test test/e2e.test.js test/channel.test.js",
+    "test": "node --test test/e2e.test.js test/channel.test.js test/vault.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

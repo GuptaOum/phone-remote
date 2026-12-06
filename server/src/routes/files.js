@@ -41,7 +41,38 @@ const MB = 1024 * 1024;
 // everything else on it (the database, Docker, logs).
 const USER_QUOTA_BYTES = (Number(process.env.USER_QUOTA_MB) || 2048) * MB;
 const MIN_FREE_BYTES = (process.env.MIN_FREE_MB === undefined ? 1024 : Number(process.env.MIN_FREE_MB) || 0) * MB;
-const upload = multer({ storage, limits: { fileSize: 4 * 1024 * 1024 * 1024, files: 100 } });
+
+// ── Encrypted storage ────────────────────────────────────────────────────────
+// Files are encrypted before they get here (docs/E2EE.md). We keep each
+// account's vault: its storage key, locked by a password we never see.
+const VAULT_DIR = path.join(ROOT_DIR, '.vaults');
+const vaultFile = (userId) => path.join(VAULT_DIR, `${userId}.json`);
+
+function readVault(userId) {
+  try { return JSON.parse(fs.readFileSync(vaultFile(userId), 'utf8')); }
+  catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+}
+
+function checkVault(x) {
+  const b64 = (v) => typeof v === 'string' && /^[A-Za-z0-9+/]{16,200}={0,2}$/.test(v);
+  const hex = (v) => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
+  if (!x || x.v !== 1 || !hex(x.id) || !hex(x.rev) || !Number.isInteger(x.iterations)
+    || !b64(x.salt) || !b64(x.key) || !b64(x.recoverySalt) || !b64(x.recoveryKey)) throw new ApiError(400, 'Invalid vault');
+  const { v, id, rev, salt, iterations, key, recoverySalt, recoveryKey } = x;
+  return { v, id, rev, salt, iterations, key, recoverySalt, recoveryKey };
+}
+
+// Once an account encrypts, nothing may land here unencrypted by mistake (an
+// older app, a script).
+function fileFilter(req, file, cb) {
+  const plain = !/^e1~[\w-]{1,252}$/.test(file.originalname);
+  if (plain && fs.existsSync(vaultFile(req.userId))) {
+    return cb(new ApiError(409, 'Your storage is encrypted, and this file is not. Update the Phone Remote app and try again.'));
+  }
+  cb(null, true);
+}
+
+const upload = multer({ storage, fileFilter, limits: { fileSize: 4 * 1024 * 1024 * 1024, files: 100 } });
 
 /** Bytes of regular files under dir (links are not followed). */
 async function dirBytes(dir) {
@@ -177,6 +208,35 @@ function setupFileRoutes(app) {
 
   r.post('/files/upload', checkRoom, upload.array('files'), (req, res) => {
     res.json({ success: true, files: req.files.map(f => f.originalname) });
+  });
+
+  r.get('/files/vault', (req, res, next) => {
+    try { res.json({ vault: readVault(req.userId) }); } catch (err) { next(err); }
+  });
+
+  // Create the vault, or change its password (`replaces` names the version
+  // being changed). The key inside stays the same, or every file would be lost.
+  r.put('/files/vault', (req, res, next) => {
+    try {
+      const vault = checkVault(req.body?.vault);
+      const old = readVault(req.userId);
+      if (old && (old.id !== vault.id || old.rev !== req.body.replaces)) {
+        throw new ApiError(409, 'Your storage already has a password. Reload the page.');
+      }
+      fs.mkdirSync(VAULT_DIR, { recursive: true, mode: 0o700 });
+      const file = vaultFile(req.userId);
+      const tmp = `${file}.${vault.rev}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(vault), { mode: 0o600 });
+      try {
+        // link() fails if two browsers set it up at once; rename would let one win silently.
+        if (old) fs.renameSync(tmp, file);
+        else { fs.linkSync(tmp, file); fs.unlinkSync(tmp); }
+      } catch (e) {
+        fs.rmSync(tmp, { force: true });
+        throw e.code === 'EEXIST' ? new ApiError(409, 'Your storage already has a password. Reload the page.') : e;
+      }
+      res.json({ success: true });
+    } catch (err) { next(err); }
   });
 
   // How much of the quota this account has used.

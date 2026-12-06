@@ -19,6 +19,11 @@ The service keeps only what it needs to sign you in and connect your phones:
   was last online.
 - **AI agent connections:** when an agent such as Claude connects through
   OAuth, the client's id, name and redirect address.
+- **Files in PC Server Storage:** encrypted in your browser or phone before
+  they are uploaded, with a storage password that never reaches the server. We
+  hold only encrypted contents and names, and cannot read them or reset the
+  password. Files uploaded before you chose a storage password are marked "Not
+  encrypted" until you encrypt them.
 
 ## What passes through but is not stored
 

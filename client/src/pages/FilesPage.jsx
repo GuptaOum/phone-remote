@@ -2,6 +2,9 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
 import { uploadSealed } from '../e2e/upload';
+import { useVault } from '../e2e/useVault';
+import { isLockedName, plainSize } from '../e2e/vault';
+import { VaultPanel } from '../components/VaultPanel';
 import {
   Smartphone,
   UploadCloud,
@@ -25,6 +28,7 @@ import {
   FileArchive,
   ArrowUpDown,
   Send,
+  Lock,
 } from 'lucide-react';
 
 const PHONE_ROOT = '/storage/emulated/0';
@@ -84,6 +88,17 @@ function getFileIcon(name, isDir) {
   return <FileText size={18} className="icon-file" />;
 }
 
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 export default function FilesPage() {
   const { token, api } = useAuth();
   const { selectedDeviceId, phoneOnline, sendRaw, addListener, e2e } = useDevice();
@@ -115,6 +130,9 @@ export default function FilesPage() {
   const [loadingPc, setLoadingPc] = useState(false);
   const [pcUploading, setPcUploading] = useState(false);
   const [quota, setQuota] = useState(null); // { used, quota } in bytes
+  const [pcBusy, setPcBusy] = useState(''); // path being downloaded or encrypted
+  const storage = useVault(activeTab === 'pc-cloud');
+  const vault = storage.vault;
 
   const activeDownloadsRef = useRef(new Map());
 
@@ -228,14 +246,7 @@ export default function FilesPage() {
                 }
               }
               const blob = new Blob([bytes]);
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = dl.name;
-              document.body.appendChild(a);
-              a.click();
-              document.body.removeChild(a);
-              setTimeout(() => URL.revokeObjectURL(url), 10000);
+              saveBlob(blob, dl.name);
 
               activeDownloadsRef.current.delete(msg.id);
               setDownloadProgress(null);
@@ -381,14 +392,19 @@ export default function FilesPage() {
     try {
       const res = await api(`/api/files?path=${encodeURIComponent(path)}`);
       const data = await res.json();
-      setPcFiles(data.entries || []);
+      // `title` is the real name; the server only knows the encrypted one.
+      setPcFiles(await Promise.all((data.entries || []).map(async (e) => {
+        if (!isLockedName(e.name)) return { ...e, title: e.name };
+        const title = await vault?.openName(e.name).catch(() => null);
+        return { ...e, locked: true, readable: !!title, title: title || 'Encrypted file', size: plainSize(e.size) };
+      })));
       setPcPath(data.path || path);
     } catch (e) {
       console.error('Failed to load PC files:', e);
     } finally {
       setLoadingPc(false);
     }
-  }, [api]);
+  }, [api, vault]);
 
   const fetchQuota = useCallback(async () => {
     try {
@@ -406,37 +422,79 @@ export default function FilesPage() {
     }
   }, [activeTab, pcPath, fetchPcFiles, fetchQuota]);
 
-  const handlePcUpload = async (e) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    setPcUploading(true);
+  /** Encrypts a file here, then stores it. The server gets neither its contents nor its name. */
+  const storeEncrypted = async (blob, name, dir) => {
+    const locked = await vault.lockName(name);
     const formData = new FormData();
-    for (let i = 0; i < files.length; i++) {
-      formData.append('files', files[i]);
-    }
-    try {
-      const res = await fetch(`/api/files/upload?path=${encodeURIComponent(pcPath)}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${localStorage.getItem('pr_token')}` },
-        body: formData,
-      });
-      if (!res.ok) {
-        // The server explains quota and disk refusals; show that, not a bare "failed".
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Upload failed');
-      }
-      fetchPcFiles(pcPath);
-    } catch (err) {
-      alert(`Upload error: ${err.message}`);
-    } finally {
-      fetchQuota();
-      setPcUploading(false);
-      e.target.value = '';
+    formData.append('files', await vault.lockFile(blob, locked), locked);
+    const res = await fetch(`/api/files/upload?path=${encodeURIComponent(dir)}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: formData,
+    });
+    if (!res.ok) {
+      // The server explains quota and disk refusals; show that, not a bare "failed".
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.error || 'Upload failed');
     }
   };
 
-  const handlePcDelete = async (filePath) => {
-    if (!window.confirm(`Delete "${filePath}" from PC storage?`)) return;
+  const fetchPcFile = async (entry) => {
+    const res = await api(`/api/files/download?path=${encodeURIComponent(entry.path)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!entry.locked) return res.blob();
+    return vault.openFile(res.body, entry.name).catch(() => {
+      throw new Error('This file was damaged or changed on the server.');
+    });
+  };
+
+  const handlePcUpload = async (e) => {
+    const input = e.target;
+    const files = [...(input.files || [])];
+    if (files.length === 0 || !vault) return;
+    setPcUploading(true);
+    try {
+      for (const file of files) await storeEncrypted(file, file.name, pcPath);
+    } catch (err) {
+      alert(`Upload error: ${err.message}`);
+    } finally {
+      fetchPcFiles(pcPath);
+      fetchQuota();
+      setPcUploading(false);
+      input.value = '';
+    }
+  };
+
+  const handlePcDownload = async (entry) => {
+    if (pcBusy || (entry.locked && !entry.readable)) return;
+    setPcBusy(entry.path);
+    try {
+      saveBlob(await fetchPcFile(entry), entry.title);
+    } catch (err) {
+      alert(`Download error: ${err.message}`);
+    } finally {
+      setPcBusy('');
+    }
+  };
+
+  /** For files stored before encryption: store an encrypted copy, then delete the plain one. */
+  const handlePcEncrypt = async (entry) => {
+    if (pcBusy || !vault) return;
+    setPcBusy(entry.path);
+    try {
+      await storeEncrypted(await fetchPcFile(entry), entry.name, pcPath);
+      await api(`/api/files?path=${encodeURIComponent(entry.path)}`, { method: 'DELETE' });
+    } catch (err) {
+      alert(`Could not encrypt it: ${err.message}`);
+    } finally {
+      setPcBusy('');
+      fetchPcFiles(pcPath);
+      fetchQuota();
+    }
+  };
+
+  const handlePcDelete = async ({ path: filePath, title }) => {
+    if (!window.confirm(`Delete "${title}" from PC storage?`)) return;
     try {
       await api(`/api/files?path=${encodeURIComponent(filePath)}`, { method: 'DELETE' });
       fetchPcFiles(pcPath);
@@ -847,6 +905,7 @@ export default function FilesPage() {
               </div>
             );
           })()}
+          <VaultPanel vault={storage} />
           <div className="explorer-toolbar">
             <div className="nav-controls">
               <button
@@ -892,7 +951,11 @@ export default function FilesPage() {
             </div>
 
             <div className="search-sort-bar">
-              <label className="btn primary" style={{ cursor: 'pointer' }}>
+              <label
+                className="btn primary"
+                style={{ cursor: vault ? 'pointer' : 'not-allowed', opacity: vault ? 1 : 0.5 }}
+                title={vault ? undefined : 'Enter your storage password first'}
+              >
                 <UploadCloud size={14} />
                 <span>{pcUploading ? 'Uploading...' : 'Upload to PC'}</span>
                 <input
@@ -900,7 +963,7 @@ export default function FilesPage() {
                   multiple
                   onChange={handlePcUpload}
                   style={{ display: 'none' }}
-                  disabled={pcUploading}
+                  disabled={pcUploading || !vault}
                 />
               </label>
             </div>
@@ -934,44 +997,49 @@ export default function FilesPage() {
                       className={`file-row ${entry.type === 'dir' ? 'row-dir' : 'row-file'}`}
                       onDoubleClick={() => {
                         if (entry.type === 'dir') fetchPcFiles(entry.path);
-                        else
-                          window.open(
-                            `/api/files/download?path=${encodeURIComponent(entry.path)}`,
-                            '_blank'
-                          );
+                        else handlePcDownload(entry);
                       }}
                     >
                       <td className="cell-name">
-                        {getFileIcon(entry.name, entry.type === 'dir')}
+                        {getFileIcon(entry.title, entry.type === 'dir')}
                         <span
                           className="file-name-text"
                           onClick={() => {
                             if (entry.type === 'dir') fetchPcFiles(entry.path);
                           }}
                         >
-                          {entry.name}
+                          {entry.title}
                         </span>
+                        {entry.type !== 'dir' && !entry.locked && (
+                          <span style={{ color: 'var(--amber)', fontSize: 11, marginLeft: 8 }}>Not encrypted</span>
+                        )}
                       </td>
                       <td className="cell-size">{entry.type === 'dir' ? '—' : formatBytes(entry.size)}</td>
                       <td className="cell-date">{formatDate(entry.modified)}</td>
                       <td className="cell-actions">
+                        {entry.type !== 'dir' && !entry.locked && vault && (
+                          <button
+                            className="btn-icon-small"
+                            onClick={() => handlePcEncrypt(entry)}
+                            disabled={!!pcBusy}
+                            title="Encrypt this file"
+                          >
+                            <Lock size={14} />
+                          </button>
+                        )}
                         {entry.type !== 'dir' && (
                           <button
                             className="btn-icon-small"
-                            onClick={() =>
-                              window.open(
-                                `/api/files/download?path=${encodeURIComponent(entry.path)}`,
-                                '_blank'
-                              )
-                            }
-                            title="Download"
+                            onClick={() => handlePcDownload(entry)}
+                            disabled={!!pcBusy || (entry.locked && !entry.readable)}
+                            title={pcBusy === entry.path ? 'Working…' : 'Download'}
                           >
                             <Download size={14} />
                           </button>
                         )}
                         <button
                           className="btn-icon-small danger"
-                          onClick={() => handlePcDelete(entry.path)}
+                          onClick={() => handlePcDelete(entry)}
                           title="Delete"
                         >
                           <Trash2 size={14} />

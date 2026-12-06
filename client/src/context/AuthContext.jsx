@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { store as e2eStore } from '../e2e/store';
 
 const AuthContext = createContext(null);
 
@@ -58,6 +59,7 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('pr_device');
     sessionStorage.removeItem('pr_streaming');
     sessionStorage.removeItem('pr_camera');
+    e2eStore.forgetVaults().catch(() => {}); // the next person here must not read the files
   };
 
   const api = async (path, opts = {}) => {

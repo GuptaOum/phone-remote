@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:open_file/open_file.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -44,14 +45,105 @@ class _FilesScreenState extends State<FilesScreen>
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabs,
-        children: [
-          _PcFilesTab(fileService: widget.fileService),
-          _SendToPcTab(fileService: widget.fileService),
-        ],
+      body: _StorageGate(
+        fileService: widget.fileService,
+        child: TabBarView(
+          controller: _tabs,
+          children: [
+            _PcFilesTab(fileService: widget.fileService),
+            _SendToPcTab(fileService: widget.fileService),
+          ],
+        ),
       ),
     );
+  }
+}
+
+/// Asks for the storage password before showing encrypted files.
+class _StorageGate extends StatefulWidget {
+  final FileService fileService;
+  final Widget child;
+  const _StorageGate({required this.fileService, required this.child});
+
+  @override
+  State<_StorageGate> createState() => _StorageGateState();
+}
+
+class _StorageGateState extends State<_StorageGate> {
+  final _password = TextEditingController();
+  StorageState? _state;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _check() async {
+    setState(() => _error = null);
+    try {
+      final s = await widget.fileService.storageState();
+      if (mounted) setState(() => _state = s);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not reach the server.');
+    }
+  }
+
+  Future<void> _unlock() async {
+    setState(() { _busy = true; _error = null; });
+    try {
+      await widget.fileService.unlock(_password.text);
+      _password.clear();
+      await _check();
+    } on PlatformException catch (_) {
+      if (mounted) setState(() => _error = 'Wrong password');
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not reach the server.');
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_state == StorageState.open) return widget.child;
+    if (_state == null && _error == null) return const Center(child: CircularProgressIndicator());
+    const muted = TextStyle(color: Colors.grey, height: 1.4);
+    return ListView(padding: const EdgeInsets.all(24), children: [
+      const Icon(Icons.lock_outline, size: 48, color: Color(0xFFFF8F55)),
+      const SizedBox(height: 16),
+      if (_state == StorageState.locked) ...[
+        const Text('Your files are encrypted. Enter your storage password once to use them on this phone.', style: muted),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _password,
+          obscureText: true,
+          enabled: !_busy,
+          decoration: const InputDecoration(labelText: 'Storage password', border: OutlineInputBorder()),
+          onSubmitted: (_) => _unlock(),
+        ),
+        const SizedBox(height: 12),
+        ElevatedButton(onPressed: _busy ? null : _unlock, child: Text(_busy ? 'Unlocking…' : 'Unlock')),
+      ] else if (_state == StorageState.notSetUp) ...[
+        const Text('First choose a storage password in the dashboard: open Files, then PC Server Storage. '
+            'It encrypts your files so that the server cannot read them.', style: muted),
+        const SizedBox(height: 12),
+        ElevatedButton(onPressed: _check, child: const Text('Check again')),
+      ] else
+        ElevatedButton(onPressed: _check, child: const Text('Retry')),
+      if (_error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(_error!, style: const TextStyle(color: Colors.red)),
+        ),
+    ]);
   }
 }
 
@@ -103,8 +195,7 @@ class _PcFilesTabState extends State<_PcFilesTab> {
   }
 
   Future<void> _downloadFile(Map<String, dynamic> entry) async {
-    final name = entry['name'] as String;
-    final remotePath = entry['path'] as String;
+    final name = (entry['title'] ?? entry['name']) as String;
 
     await Permission.storage.request();
 
@@ -113,7 +204,7 @@ class _PcFilesTabState extends State<_PcFilesTab> {
     );
     try {
       final savedPath = await widget.fileService.downloadToPhone(
-        remotePath, name,
+        entry, name,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -184,7 +275,7 @@ class _PcFilesTabState extends State<_PcFilesTab> {
                   isDir ? Icons.folder : _fileIcon(e['mime'] as String?),
                   color: isDir ? Colors.amber : const Color(0xFFFF6A1F),
                 ),
-                title: Text(e['name'] as String, overflow: TextOverflow.ellipsis),
+                title: Text((e['title'] ?? e['name']) as String, overflow: TextOverflow.ellipsis),
                 subtitle: isDir ? null : Text(_formatSize(e['size']),
                     style: const TextStyle(fontSize: 12, color: Colors.grey)),
                 trailing: isDir
@@ -268,7 +359,7 @@ class _SendToPcTabState extends State<_SendToPcTab> {
       const Padding(
         padding: EdgeInsets.symmetric(horizontal: 20),
         child: Text(
-          'Files are saved in the plusU folder on your PC',
+          'Files are encrypted on this phone before they are uploaded',
           style: TextStyle(color: Colors.grey, fontSize: 12),
           textAlign: TextAlign.center,
         ),
@@ -323,7 +414,7 @@ class _SendToPcTabState extends State<_SendToPcTab> {
                     if (t.done)
                       const Padding(
                         padding: EdgeInsets.only(top: 4),
-                        child: Text('Uploaded to PC', style: TextStyle(color: Colors.green, fontSize: 12)),
+                        child: Text('Uploaded, encrypted', style: TextStyle(color: Colors.green, fontSize: 12)),
                       ),
                   ]),
                 ),

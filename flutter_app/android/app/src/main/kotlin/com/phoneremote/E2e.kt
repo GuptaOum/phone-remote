@@ -3,20 +3,12 @@ package com.phoneremote
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.security.KeyPair
-import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
-import javax.crypto.AEADBadTagException
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /**
  * End-to-end encryption with paired browsers: this phone's key, the browsers
@@ -28,8 +20,6 @@ import javax.crypto.spec.GCMParameterSpec
 object E2e {
     const val SEALED_SDP = "e2e1:"
     private const val TAG = "PhoneRemote"
-    private const val KEYSTORE = "AndroidKeyStore"
-    private const val KEY_ALIAS = "phoneremote_e2e"
     private const val PAIR_WINDOW_MS = 180_000L
     private const val MAX_SESSIONS = 16
     private val ID = Regex("[0-9a-f]{32}")
@@ -77,19 +67,6 @@ object E2e {
     // ── This phone's key ─────────────────────────────────────────────────────
     // Stored encrypted by a key that never leaves Android's keystore.
 
-    private fun wrapKey(create: Boolean): SecretKey? {
-        val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        if (!create) return null
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).apply {
-            init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build())
-        }.generateKey()
-    }
-
     private fun identity(): KeyPair {
         identity?.let { return it }
         val p = prefs!!
@@ -103,23 +80,13 @@ object E2e {
         val priv = pair.private.encoded
         val pub = pair.public.encoded
         val plain = ByteBuffer.allocate(4 + priv.size + pub.size).putInt(priv.size).put(priv).put(pub).array()
-        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, wrapKey(true)) }
-        val box = c.doFinal(plain)
-        p.edit().putString("key", b64(c.iv + box)).commit()
+        p.edit().putString("key", b64(KeystoreBox.seal(plain))).commit()
         identity = pair
         return pair
     }
 
-    /** null only when the saved key can never be opened again; other errors may pass, so they throw. */
     private fun readIdentity(saved: ByteArray): KeyPair? {
-        val key = wrapKey(false) ?: return null
-        val plain = try {
-            Cipher.getInstance("AES/GCM/NoPadding").apply {
-                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, saved, 0, 12))
-            }.doFinal(saved, 12, saved.size - 12)
-        } catch (_: AEADBadTagException) {
-            return null
-        }
+        val plain = KeystoreBox.open(saved) ?: return null
         val b = ByteBuffer.wrap(plain)
         val priv = ByteArray(b.getInt()).also { b.get(it) }
         val pub = ByteArray(b.remaining()).also { b.get(it) }

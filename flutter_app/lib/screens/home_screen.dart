@@ -199,6 +199,7 @@ class _HomeScreenState extends State<HomeScreen>
 
   Future<void> _forceLogout() async {
     await AuthService.logout();
+    try { await FileService.forgetKey(); } catch (_) {}
     try { await _connSvc.invokeMethod('stopConnectionService'); } catch (_) {}
     if (!mounted) return;
     Navigator.pushAndRemoveUntil(

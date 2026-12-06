@@ -56,4 +56,9 @@ export const store = {
     await run('readwrite', (s) => s.delete(peerKey(deviceId))).catch(() => {});
     localStorage.removeItem(markKey(deviceId));
   },
+
+  // The key to this account's encrypted storage (vault.js): { id, master }.
+  vaultKey: (email) => run('readonly', (s) => s.get(`vault:${email}`)),
+  saveVaultKey: (email, key) => run('readwrite', (s) => s.put(key, `vault:${email}`)),
+  forgetVaults: () => run('readwrite', (s) => s.delete(IDBKeyRange.bound('vault:', 'vault:\uffff'))),
 };

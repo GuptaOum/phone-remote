@@ -124,14 +124,14 @@ public final class E2eCrypto {
 
     public static byte[] utf8(String s) { return s.getBytes(UTF8); }
 
-    private static byte[] hmac(byte[] key, byte[]... parts) throws GeneralSecurityException {
+    static byte[] hmac(byte[] key, byte[]... parts) throws GeneralSecurityException {
         Mac m = Mac.getInstance("HmacSHA256");
         m.init(new SecretKeySpec(key, "HmacSHA256"));
         for (byte[] p : parts) m.update(p);
         return m.doFinal();
     }
 
-    private static byte[] hkdf(byte[] ikm, byte[] salt, byte[] info, int length) throws GeneralSecurityException {
+    static byte[] hkdf(byte[] ikm, byte[] salt, byte[] info, int length) throws GeneralSecurityException {
         byte[] prk = hmac(salt, ikm);
         byte[] out = new byte[length];
         byte[] t = new byte[0];
