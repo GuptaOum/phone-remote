@@ -1,10 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
-import { EncryptionBadge } from '../components/EncryptionBadge';
-import { copyText, formatBytes, toast } from '../components/ui';
-import { ScreenShare, Camera, Folder, MapPin, RefreshCw, Trash2, Bell, Zap, Download, Copy } from 'lucide-react';
+import { Menu, toast } from '../components/ui';
+import { ScreenShare, Camera, Folder, MapPin, RefreshCw, Trash2, BellRing, Flashlight, Download, Ellipsis, Smartphone } from 'lucide-react';
 
 const APK = '/phone-remote.apk';
 
@@ -21,19 +20,9 @@ const nameOf = (d) => d.name || d.model || 'Android phone';
 
 export default function DashboardPage() {
   const { api, email } = useAuth();
-  const { devices, selectedDeviceId, setSelectedDeviceId, refreshDevices, phoneOnline, phoneInfo, lastLocation, sendRaw } = useDevice();
+  const { devices, selectedDeviceId, setSelectedDeviceId, refreshDevices, phoneOnline, sendRaw } = useDevice();
   const [refreshing, setRefreshing] = useState(false);
-  const [quota, setQuota] = useState(null); // { used, quota } in bytes
   const device = devices.find((d) => d.id === selectedDeviceId);
-
-  useEffect(() => {
-    let here = true;
-    api('/api/files/quota')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((q) => { if (here) setQuota(q); })
-      .catch(() => {});
-    return () => { here = false; };
-  }, [api]);
 
   const refresh = async () => {
     setRefreshing(true);
@@ -51,12 +40,6 @@ export default function DashboardPage() {
     }
   };
 
-  const refreshButton = (
-    <button className="btn ghost" onClick={refresh} disabled={refreshing}>
-      <RefreshCw size={15} className={refreshing ? 'spin' : ''} /> Refresh
-    </button>
-  );
-
   if (devices.length === 0) {
     return (
       <div className="page">
@@ -65,7 +48,9 @@ export default function DashboardPage() {
             <h1>Add your phone</h1>
             <p>It takes about a minute.</p>
           </div>
-          {refreshButton}
+          <button className="btn ghost" onClick={refresh} disabled={refreshing}>
+            <RefreshCw size={15} className={refreshing ? 'spin' : ''} /> Refresh
+          </button>
         </div>
         <ol className="steps">
           <li><span>Download the app on your Android phone and install it.</span></li>
@@ -77,84 +62,69 @@ export default function DashboardPage() {
     );
   }
 
-  const mcpUrl = `${window.location.origin}/mcp`;
+  if (!device) return <div className="page"><h1>Choose a phone</h1><Phones devices={devices} onPick={setSelectedDeviceId} /></div>;
+
+  const others = devices.filter((d) => d.id !== selectedDeviceId);
   return (
-    <div className="page">
+    <div className="page home">
       <div className="page-head">
         <div>
-          <h1>{device ? nameOf(device) : 'Choose a phone'}</h1>
-          {device && <p>{phoneOnline ? 'Online' : `Offline, last seen ${timeAgo(device.last_seen)}`}</p>}
+          <h1>{nameOf(device)}</h1>
+          <p>{phoneOnline ? 'Connected and ready' : `Offline. Last seen ${timeAgo(device.last_seen)}.`}</p>
         </div>
-        {device && (
-          <div className="tools">
-            <button className="btn" disabled={!phoneOnline} onClick={() => { if (sendRaw({ type: 'ring' })) toast('Ringing your phone'); }}>
-              <Bell size={15} /> Ring
-            </button>
-            <button className="btn" disabled={!phoneOnline} onClick={() => sendRaw({ type: 'flash', count: 3 })}>
-              <Zap size={15} /> Flash
-            </button>
-          </div>
-        )}
+        <Menu className="more" label="More" button={<Ellipsis size={18} />}>
+          <button onClick={refresh}><RefreshCw size={15} /> Refresh</button>
+          <button className="bad" onClick={() => remove(device)}><Trash2 size={15} /> Remove this phone</button>
+        </Menu>
       </div>
 
-      {device && (
-        <>
-          <div className="tiles">
-            <Link className="tile" to="/mirror"><ScreenShare size={20} /><b>Mirror</b><span>See and control the screen</span></Link>
-            <Link className="tile" to="/camera"><Camera size={20} /><b>Camera</b><span>Works with the screen off</span></Link>
-            <Link className="tile" to="/files"><Folder size={20} /><b>Files</b><span>Browse, send and save</span></Link>
-            <Link className="tile" to="/location">
-              <MapPin size={20} /><b>Location</b>
-              <span>{lastLocation?.timestamp ? `Updated ${timeAgo(lastLocation.timestamp)}` : 'Find it on a map'}</span>
-            </Link>
-          </div>
+      <div className="tiles">
+        {TILES.map(([to, Icon, title, text]) => (
+          <Link key={to} className="tile" to={to}><Icon size={26} strokeWidth={1.5} /><b>{title}</b><span>{text}</span></Link>
+        ))}
+      </div>
 
-          <section className="section">
-            <div className="rows">
-              <div>
-                <span className="k">Encryption</span>
-                <span className="v">
-                  {phoneInfo.privateMode ? 'Private mode is on' : 'Private mode is off'}
-                  <small>{phoneInfo.privateMode ? 'Only paired browsers can reach this phone.' : 'You can turn it on in the app, under the lock.'}</small>
-                </span>
-                <EncryptionBadge />
-              </div>
-              {quota?.quota > 0 && (
-                <div>
-                  <span className="k">Server storage</span>
-                  <span className="v">{formatBytes(quota.used)} of {formatBytes(quota.quota)} used</span>
-                </div>
-              )}
-              <div>
-                <span className="k">AI agents</span>
-                <span className="v"><code>{mcpUrl}</code></span>
-                <button className="btn ghost icon" title="Copy" aria-label="Copy the address for AI agents" onClick={() => copyText(mcpUrl)}><Copy size={15} /></button>
-              </div>
-              <div>
-                <span className="k">Phone app</span>
-                <span className="v">Latest version for Android</span>
-                <a className="btn ghost" href={APK}><Download size={15} /> Download</a>
-              </div>
-            </div>
-          </section>
-        </>
-      )}
-
-      <section className="section">
-        <div className="section-head"><h2>Your phones</h2>{refreshButton}</div>
-        <ul className="rows">
-          {devices.map((d) => (
-            <li key={d.id}>
-              <button className="pick" onClick={() => setSelectedDeviceId(d.id)} aria-current={d.id === selectedDeviceId}>
-                {!d.online && <span className="dot" />}
-                <b>{nameOf(d)}</b>
-                <small>{d.online ? 'Online' : timeAgo(d.last_seen)}{devices.length > 1 && d.id === selectedDeviceId ? ', selected' : ''}</small>
-              </button>
-              <button className="btn ghost danger icon" title="Remove" aria-label={`Remove ${nameOf(d)}`} onClick={() => remove(d)}><Trash2 size={15} /></button>
-            </li>
-          ))}
-        </ul>
+      <section className="find">
+        <div>
+          <h2>Can’t find your phone?</h2>
+          <p>{phoneOnline ? 'Make it ring, even on silent, or blink its light.' : 'You can ring it when it is back online.'}</p>
+        </div>
+        <button className="btn" disabled={!phoneOnline} onClick={() => { if (sendRaw({ type: 'ring' })) toast('Ringing your phone'); }}>
+          <BellRing size={16} /> Ring
+        </button>
+        <button className="btn" disabled={!phoneOnline} onClick={() => { if (sendRaw({ type: 'flash', count: 3 })) toast('Blinking its light'); }}>
+          <Flashlight size={16} /> Flash
+        </button>
       </section>
+
+      {others.length > 0 && (
+        <section className="section">
+          <h2>Other phones</h2>
+          <Phones devices={others} onPick={setSelectedDeviceId} />
+        </section>
+      )}
+    </div>
+  );
+}
+
+const TILES = [
+  ['/mirror', ScreenShare, 'Mirror', 'See and use the screen'],
+  ['/camera', Camera, 'Camera', 'Look through its camera'],
+  ['/files', Folder, 'Files', 'Open, send and save files'],
+  ['/location', MapPin, 'Location', 'See where it is'],
+];
+
+function Phones({ devices, onPick }) {
+  return (
+    <div className="phones">
+      {devices.map((d) => (
+        <button key={d.id} onClick={() => onPick(d.id)}>
+          <Smartphone size={20} strokeWidth={1.5} />
+          <b>{nameOf(d)}</b>
+          {!d.online && <span className="dot" />}
+          <small>{d.online ? 'Online' : timeAgo(d.last_seen)}</small>
+        </button>
+      ))}
     </div>
   );
 }

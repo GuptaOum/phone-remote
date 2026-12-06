@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
 import { uploadSealed } from '../e2e/upload';
@@ -6,19 +6,27 @@ import { useVault } from '../e2e/useVault';
 import { isLockedName, plainSize } from '../e2e/vault';
 import { VaultPanel } from '../components/VaultPanel';
 import { NoPhone } from '../components/NoPhone';
+import { FileBrowser, FileDetails, FileSkeleton, Crumbs, arrange, canPreview, hiddenCount } from '../components/FileBrowser';
 import { Empty, formatBytes, toast } from '../components/ui';
+import { Thumbs, thumbnail } from '../lib/thumbs';
 import {
-  Smartphone, Upload, Folder, Download, Trash2, ArrowUp, ArrowDown, ChevronRight, RefreshCw, Search, FileText,
-  Image as ImageIcon, Music, Video, FileArchive, Lock, Loader2,
+  Smartphone, Upload, Download, Trash2, RefreshCw, Search, Lock, Loader2, LayoutGrid, List, FolderOpen,
+  Camera, Image as ImageIcon, FileText, ArrowDownToLine,
 } from 'lucide-react';
 
 const PHONE_ROOT = '/storage/emulated/0';
-const SHORTCUTS = [
-  ['Download', `${PHONE_ROOT}/Download`],
-  ['Camera', `${PHONE_ROOT}/DCIM/Camera`],
-  ['Pictures', `${PHONE_ROOT}/Pictures`],
-  ['Documents', `${PHONE_ROOT}/Documents`],
+const QUICK = [
+  ['Downloads', ArrowDownToLine, `${PHONE_ROOT}/Download`],
+  ['Camera', Camera, `${PHONE_ROOT}/DCIM/Camera`],
+  ['Pictures', ImageIcon, `${PHONE_ROOT}/Pictures`],
+  ['Documents', FileText, `${PHONE_ROOT}/Documents`],
 ];
+
+/** Like useState, remembered in this browser. */
+function useSaved(key, first) {
+  const [value, setValue] = useState(() => localStorage.getItem(key) || first);
+  return [value, (v) => { localStorage.setItem(key, v); setValue(v); }];
+}
 
 const shortPath = (path) => path.replace(PHONE_ROOT, '').replace(/^\//, '') || 'the phone';
 
@@ -44,34 +52,6 @@ function joinPhonePath(base, name) {
   return safeBase + '/' + safeName;
 }
 
-function formatDate(ts) {
-  if (!ts) return '';
-  const d = new Date(ts);
-  const now = new Date();
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  if (d.toDateString() === now.toDateString()) return `Today, ${time}`;
-  const year = d.getFullYear() === now.getFullYear() ? undefined : 'numeric';
-  return `${d.toLocaleDateString([], { day: 'numeric', month: 'short', year })}, ${time}`;
-}
-
-function getFileIcon(name, isDir) {
-  if (isDir) return <Folder size={18} />;
-  const ext = (name.split('.').pop() || '').toLowerCase();
-  if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) {
-    return <ImageIcon size={18} />;
-  }
-  if (['mp4', 'mkv', 'avi', 'mov', 'webm', '3gp'].includes(ext)) {
-    return <Video size={18} />;
-  }
-  if (['mp3', 'wav', 'aac', 'flac', 'ogg', 'm4a'].includes(ext)) {
-    return <Music size={18} />;
-  }
-  if (['zip', 'rar', '7z', 'tar', 'gz', 'apk'].includes(ext)) {
-    return <FileArchive size={18} />;
-  }
-  return <FileText size={18} />;
-}
-
 function saveBlob(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -92,6 +72,12 @@ export default function FilesPage() {
     ['storage', 'pc-cloud'].includes(sessionStorage.getItem('pr_files_tab')) ? 'storage' : 'phone');
   const [search, setSearch] = useState('');
   const [dragging, setDragging] = useState(false);
+  const [view, setView] = useSaved('pr_files_view', 'grid');
+  const [sort, setSort] = useSaved('pr_files_sort', 'name');
+  const [showHidden, setShowHidden] = useState(false);
+  const [selected, setSelected] = useState(null); // path of the entry in the details panel
+  const [preview, setPreview] = useState(null); // its picture
+  const closeDetails = useCallback(() => setSelected(null), []);
 
   // The phone
   const [phonePath, setPhonePath] = useState(() => confinePhonePath(sessionStorage.getItem('pr_phone_path')));
@@ -120,6 +106,7 @@ export default function FilesPage() {
   const handleTabChange = (tab) => {
     setActiveTab(tab);
     setSearch('');
+    setSelected(null);
     sessionStorage.setItem('pr_files_tab', tab);
   };
 
@@ -144,6 +131,7 @@ export default function FilesPage() {
     const safe = confinePhonePath(newPath);
     if (safe !== phonePath) setPhoneFiles([]);
     setSearch('');
+    setSelected(null);
     setPhonePath(safe);
     sessionStorage.setItem('pr_phone_path', safe);
     requestPhoneFiles(safe);
@@ -200,13 +188,14 @@ export default function FilesPage() {
             dl.parts[msg.index] = msg.bytes || Uint8Array.from(atob(msg.data), (c) => c.charCodeAt(0));
             dl.total = msg.total || 1;
             const pct = Math.round(((msg.index + 1) / dl.total) * 100);
-            setDownloadProgress({ id: msg.id, name: dl.name, percent: pct });
+            if (!dl.show) setDownloadProgress({ id: msg.id, name: dl.name, percent: pct });
 
             if (msg.done) {
               // A lost piece would save a broken file without saying so.
               for (let i = 0; i < dl.total; i++) {
                 if (dl.parts[i]) continue;
                 activeDownloadsRef.current.delete(msg.id);
+                if (dl.show) return;
                 setDownloadProgress(null);
                 toast(`Part of "${dl.name}" was lost on the way. Download it again.`);
                 return;
@@ -221,10 +210,13 @@ export default function FilesPage() {
                 }
               }
               const blob = new Blob([bytes]);
-              saveBlob(blob, dl.name);
-
               activeDownloadsRef.current.delete(msg.id);
-              setDownloadProgress(null);
+              if (dl.show) {
+                dl.show(blob);
+              } else {
+                saveBlob(blob, dl.name);
+                setDownloadProgress(null);
+              }
             }
           }
           break;
@@ -232,6 +224,10 @@ export default function FilesPage() {
 
         case 'pf_error':
           if (String(msg.id).startsWith('up-')) break; // the transfer list shows it
+          if (String(msg.id).startsWith('look-')) { // no preview, then
+            activeDownloadsRef.current.delete(msg.id);
+            break;
+          }
           setLoadingPhone(false);
           if (activeDownloadsRef.current.has(msg.id)) {
             activeDownloadsRef.current.delete(msg.id);
@@ -389,14 +385,61 @@ export default function FilesPage() {
     }
   };
 
-  const fetchPcFile = async (entry) => {
+  const fetchPcFile = useCallback(async (entry) => {
     const res = await api(`/api/files/download?path=${encodeURIComponent(entry.path)}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     if (!entry.locked) return res.blob();
     return vault.openFile(res.body, entry.name).catch(() => {
       throw new Error('This file was damaged or changed on the server.');
     });
+  }, [api, vault]);
+
+  const openPcFolder = (path) => {
+    setPcFiles([]);
+    setSearch('');
+    setSelected(null);
+    fetchPcFiles(path);
   };
+
+  // Made in this browser from the decrypted pictures, and forgotten when the storage is locked.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const thumbs = useMemo(() => new Thumbs(), [vault]);
+  useEffect(() => () => {
+    thumbs.clear();
+    setSelected(null);
+  }, [thumbs]);
+  const loadThumb = useCallback(
+    (entry) => thumbs.get(`${entry.path}|${entry.modified}`, () => fetchPcFile(entry)),
+    [thumbs, fetchPcFile],
+  );
+
+  // The details panel's picture: fetched from the phone, or from the storage.
+  const looking = (activeTab === 'phone' ? phoneFiles : pcFiles).find((e) => e.path === selected);
+  const lookAt = looking && canPreview(looking) && (!looking.locked || looking.readable) ? looking : null;
+  useEffect(() => {
+    if (!lookAt) return undefined;
+    let here = true;
+    const downloads = activeDownloadsRef.current;
+    const id = `look-${Math.random().toString(36).slice(2)}`;
+    let url = null;
+    if (activeTab === 'storage') {
+      loadThumb(lookAt).then((u) => { if (here) setPreview(u); });
+    } else {
+      const show = (blob) => thumbnail(blob).then((u) => {
+        if (here) setPreview(url = u);
+        else URL.revokeObjectURL(u);
+      }).catch(() => {});
+      downloads.set(id, { name: lookAt.name, parts: [], total: 1, show });
+      sendRaw({ type: 'pf_download', path: lookAt.path, id });
+    }
+    return () => {
+      here = false;
+      if (downloads.delete(id)) sendRaw({ type: 'pf_download_cancel', id });
+      if (url) URL.revokeObjectURL(url);
+      setPreview(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookAt?.path, lookAt?.modified, activeTab, loadThumb, sendRaw]);
 
   const storeFiles = async (files) => {
     if (files.length === 0 || !vault) return;
@@ -483,146 +526,166 @@ export default function FilesPage() {
     },
   };
 
-  const uploadButton = (label) => (
-    <>
-      <button className="btn primary" disabled={!canUpload} onClick={() => fileInputRef.current?.click()}>
-        <Upload size={15} /> {label}
-      </button>
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        hidden
-        onChange={(e) => {
-          upload([...e.target.files]);
-          e.target.value = ''; // so the same file can be chosen again
-        }}
-      />
-    </>
-  );
-  const searchBox = (
-    <div className="search">
-      <Search size={14} />
-      <input className="input" type="search" aria-label="Search this folder" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
-    </div>
-  );
-  const iconButton = (Icon, title, onClick, { danger = false, disabled = false, spin = false } = {}) => (
-    <button className={`btn ghost icon ${danger ? 'danger' : ''}`} title={title} aria-label={title} onClick={onClick} disabled={disabled}>
-      <Icon size={16} className={spin ? 'spin' : ''} />
-    </button>
-  );
-
   const needsPassword = storage.status !== 'open' && storage.status !== 'loading';
-  const storageTable = (
-    <FileTable
-      entries={pcFiles}
-      search={search}
-      empty="Nothing here yet. Drop files here to keep an encrypted copy."
-      onOpen={(e) => fetchPcFiles(e.path)}
-      onDownload={handlePcDownload}
-      actions={(e) => (
-        <>
-          {e.type !== 'dir' && !e.locked && vault && iconButton(Lock, 'Encrypt this file', () => handlePcEncrypt(e), { disabled: !!pcBusy })}
-          {e.type !== 'dir' && iconButton(
-            pcBusy === e.path ? Loader2 : Download,
-            pcBusy === e.path ? 'Working…' : 'Download',
-            () => handlePcDownload(e),
-            { disabled: !!pcBusy || (e.locked && !e.readable), spin: pcBusy === e.path },
-          )}
-          {iconButton(Trash2, 'Delete', () => handlePcDelete(e), { danger: true })}
-        </>
-      )}
-    />
-  );
-
   const phoneSegments = phonePath.replace(PHONE_ROOT, '').split('/').filter(Boolean);
   const pcSegments = pcPath.split('/').filter(Boolean);
   const sending = transfers.filter((t) => t.status === 'uploading').length;
 
+  const all = onPhone ? phoneFiles : pcFiles;
+  const hidden = hiddenCount(all);
+  const entries = arrange(all, { search, sort, hidden: showHidden || !onPhone });
+  const picked = all.find((e) => e.path === selected);
+  const browsing = onPhone ? !!selectedDeviceId && phoneOnline : !needsPassword || !!pcPath;
+  const loading = (onPhone ? loadingPhone : loadingPc || storage.status === 'loading') && all.length === 0;
+  const open = (e) => (onPhone ? handlePhoneNavigate(e.path) : openPcFolder(e.path));
+  const download = (e) => (onPhone ? handlePhoneDownload(e) : handlePcDownload(e));
+  const remove = (e) => (onPhone ? handlePhoneDelete(e) : handlePcDelete(e));
+  const refresh = () => (onPhone ? requestPhoneFiles(phonePath) : fetchPcFiles(pcPath));
+
+  const browser = loading ? <FileSkeleton /> : (
+    <FileBrowser
+      entries={entries}
+      view={view}
+      selected={selected}
+      onSelect={(e) => setSelected(e.path === selected ? null : e.path)}
+      onOpen={open}
+      onDownload={download}
+      loadThumb={onPhone ? null : loadThumb}
+      empty={search ? 'Nothing matches your search.'
+        : onPhone ? 'This folder is empty. Drop files here to send them to the phone.'
+        : 'Nothing here yet. Drop files here to keep an encrypted copy.'}
+    />
+  );
+
   return (
     <div className="files" {...dropHandlers}>
-      <div className="files-head">
-        <div className="tabs">
-          <button className={onPhone ? 'active' : ''} aria-pressed={onPhone} onClick={() => handleTabChange('phone')}>Phone</button>
-          <button className={onPhone ? '' : 'active'} aria-pressed={!onPhone} onClick={() => handleTabChange('storage')}>Server storage</button>
-          {!onPhone && (
-            <div className="storage-bar">
-              {storage.status === 'open' && <VaultPanel vault={storage} />}
-              {quota?.quota > 0 && (
-                <div className="quota">
-                  <div className={`bar ${quota.used / quota.quota >= 0.9 ? 'full' : ''}`}>
-                    <i style={{ width: `${Math.min(100, (quota.used / quota.quota) * 100)}%` }} />
-                  </div>
-                  {formatBytes(quota.used)} of {formatBytes(quota.quota)} used
-                </div>
-              )}
+      <header className="files-head">
+        <div className="files-title">
+          <h1>Files</h1>
+          <div className="segmented">
+            <button aria-pressed={onPhone} onClick={() => handleTabChange('phone')}>Phone</button>
+            <button aria-pressed={!onPhone} onClick={() => handleTabChange('storage')}>Server storage</button>
+          </div>
+          {browsing && (
+            <>
+              <div className="search">
+                <Search size={15} />
+                <input className="input" type="search" aria-label="Search this folder" placeholder="Search this folder" value={search} onChange={(e) => setSearch(e.target.value)} />
+              </div>
+              <button className="btn primary" disabled={!canUpload} onClick={() => fileInputRef.current?.click()}>
+                <Upload size={16} /> {onPhone ? 'Send files' : pcUploading ? 'Uploading…' : 'Upload'}
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  upload([...e.target.files]);
+                  e.target.value = ''; // so the same file can be chosen again
+                }}
+              />
+            </>
+          )}
+        </div>
+        {browsing && (
+          <div className="files-bar">
+            {onPhone
+              ? <Crumbs root="Phone" segments={phoneSegments} onGo={(n) => handlePhoneNavigate([PHONE_ROOT, ...phoneSegments.slice(0, n)].join('/'))} />
+              : <Crumbs root="All files" segments={pcSegments} onGo={(n) => openPcFolder(pcSegments.slice(0, n).join('/'))} />}
+            <label className="sort">
+              <span>Sort by</span>
+              <select value={sort} onChange={(e) => setSort(e.target.value)}>
+                <option value="name">Name</option>
+                <option value="modified">Newest</option>
+                <option value="size">Largest</option>
+              </select>
+            </label>
+            <div className="segmented icons">
+              <button aria-pressed={view === 'grid'} title="Cards" aria-label="Show as cards" onClick={() => setView('grid')}><LayoutGrid size={16} /></button>
+              <button aria-pressed={view === 'list'} title="List" aria-label="Show as a list" onClick={() => setView('list')}><List size={16} /></button>
             </div>
+            <button className="btn ghost icon" title="Refresh" aria-label="Refresh" onClick={refresh} disabled={onPhone ? loadingPhone : loadingPc}>
+              <RefreshCw size={16} className={(onPhone ? loadingPhone : loadingPc) ? 'spin' : ''} />
+            </button>
+          </div>
+        )}
+      </header>
+
+      <div className="files-body">
+        <div className="files-list">
+          {onPhone ? (
+            !selectedDeviceId ? <NoPhone />
+              : !phoneOnline ? <Empty icon={Smartphone} title="The phone is offline">Open the app on the phone to connect it.</Empty>
+              : (
+                <>
+                  {phonePath === PHONE_ROOT && !search && (
+                    <section>
+                      <h2>Quick access</h2>
+                      <div className="quick">
+                        {QUICK.map(([label, Icon, path]) => (
+                          <button key={path} onClick={() => handlePhoneNavigate(path)}><Icon size={22} strokeWidth={1.75} /><b>{label}</b></button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                  {browser}
+                </>
+              )
+          ) : (
+            <>
+              {storage.status !== 'open' && <VaultPanel vault={storage} />}
+              {!needsPassword || pcPath || loading ? browser : pcFiles.length > 0 && (
+                <details className="locked">
+                  <summary>{pcFiles.length === 1 ? '1 item' : `${pcFiles.length} items`} in storage</summary>
+                  {browser}
+                </details>
+              )}
+            </>
           )}
         </div>
 
-        {onPhone && selectedDeviceId && (
-          <>
-            <div className="toolbar">
-              <Crumbs
-                root="Phone"
-                segments={phoneSegments}
-                onGo={(n) => handlePhoneNavigate([PHONE_ROOT, ...phoneSegments.slice(0, n)].join('/'))}
-              />
-              {searchBox}
-              {iconButton(RefreshCw, 'Refresh', () => requestPhoneFiles(phonePath), { disabled: loadingPhone || !phoneOnline, spin: loadingPhone })}
-              {uploadButton(phonePath === PHONE_ROOT ? 'Send to Download' : 'Send here')}
-            </div>
-            <div className="shortcuts">
-              {SHORTCUTS.map(([label, path]) => (
-                <button key={path} className={`chip ${phonePath === path ? 'active' : ''}`} disabled={!phoneOnline} onClick={() => handlePhoneNavigate(path)}>{label}</button>
-              ))}
-            </div>
-          </>
-        )}
-
-        {!onPhone && (!needsPassword || pcPath) && (
-          <div className="toolbar">
-            <Crumbs root="All files" segments={pcSegments} onGo={(n) => fetchPcFiles(pcSegments.slice(0, n).join('/'))} />
-            {searchBox}
-            {iconButton(RefreshCw, 'Refresh', () => fetchPcFiles(pcPath), { disabled: loadingPc, spin: loadingPc })}
-            {uploadButton(pcUploading ? 'Uploading…' : 'Upload')}
-          </div>
+        {picked && (
+          <FileDetails
+            entry={picked}
+            preview={preview}
+            where={onPhone
+              ? ['Phone', ...phoneSegments].join(' › ')
+              : ['Server storage', ...pcSegments].join(' › ')}
+            note={!onPhone && picked.type !== 'dir' && !picked.locked ? 'This file is not encrypted.' : null}
+            onClose={closeDetails}
+          >
+            {picked.type === 'dir'
+              ? <button className="btn primary" onClick={() => open(picked)}><FolderOpen size={16} /> Open</button>
+              : (
+                <button className="btn primary" disabled={!onPhone && (!!pcBusy || (picked.locked && !picked.readable))} onClick={() => download(picked)}>
+                  {pcBusy === picked.path ? <Loader2 size={16} className="spin" /> : <Download size={16} />} Download
+                </button>
+              )}
+            {!onPhone && picked.type !== 'dir' && !picked.locked && vault && (
+              <button className="btn" disabled={!!pcBusy} onClick={() => handlePcEncrypt(picked)}><Lock size={16} /> Encrypt</button>
+            )}
+            <button className="btn danger" onClick={() => remove(picked)}><Trash2 size={16} /> Delete</button>
+          </FileDetails>
         )}
       </div>
 
-      {onPhone ? (
-        <div className="files-list">
-          {!selectedDeviceId ? <NoPhone />
-            : !phoneOnline ? <Empty icon={Smartphone} title="The phone is offline">Open the app on the phone to connect it.</Empty>
-            : loadingPhone && phoneFiles.length === 0 ? <Empty>Loading…</Empty>
-            : (
-              <FileTable
-                entries={phoneFiles}
-                search={search}
-                empty="This folder is empty. Drop files here to send them to the phone."
-                onOpen={(e) => handlePhoneNavigate(e.path)}
-                onDownload={handlePhoneDownload}
-                actions={(e) => (
-                  <>
-                    {e.type !== 'dir' && iconButton(Download, 'Save to this computer', () => handlePhoneDownload(e))}
-                    {iconButton(Trash2, 'Delete', () => handlePhoneDelete(e), { danger: true })}
-                  </>
-                )}
-              />
-            )}
-        </div>
-      ) : (
-        <div className="files-list">
-          {storage.status !== 'open' && <VaultPanel vault={storage} />}
-          {(loadingPc || storage.status === 'loading') && pcFiles.length === 0 ? <Empty>Loading…</Empty>
-            : !needsPassword || pcPath ? storageTable
-            : pcFiles.length > 0 && (
-              <details className="locked">
-                <summary>{pcFiles.length === 1 ? '1 item' : `${pcFiles.length} items`} in storage</summary>
-                {storageTable}
-              </details>
-            )}
-        </div>
+      {browsing && !loading && (
+        <footer className="files-foot">
+          <span>{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>
+          {onPhone && hidden > 0 && (
+            <button className="link" onClick={() => setShowHidden(!showHidden)}>{showHidden ? 'Hide system folders' : 'Show hidden'}</button>
+          )}
+          {!onPhone && storage.status === 'open' && <VaultPanel vault={storage} />}
+          {!onPhone && quota?.quota > 0 && (
+            <div className="quota">
+              <div className={`bar ${quota.used / quota.quota >= 0.9 ? 'full' : ''}`}>
+                <i style={{ width: `${Math.min(100, (quota.used / quota.quota) * 100)}%` }} />
+              </div>
+              {formatBytes(quota.used)} of {formatBytes(quota.quota)} used
+            </div>
+          )}
+        </footer>
       )}
 
       {dragging && <div className="drop">{onPhone ? `Drop to send to ${shortPath(uploadDir)}` : 'Drop to encrypt and upload'}</div>}
@@ -656,71 +719,5 @@ export default function FilesPage() {
         </div>
       )}
     </div>
-  );
-}
-
-/** "Phone › DCIM › Camera": every part goes there. */
-function Crumbs({ root, segments, onGo }) {
-  return (
-    <div className="crumbs">
-      {[root, ...segments].map((name, i) => (
-        <React.Fragment key={i}>
-          {i > 0 && <ChevronRight size={14} />}
-          <button onClick={() => onGo(i)}>{name}</button>
-        </React.Fragment>
-      ))}
-    </div>
-  );
-}
-
-function FileTable({ entries, search, empty, onOpen, onDownload, actions }) {
-  const [sort, setSort] = useState({ by: 'name', dir: 1 });
-  const nameOf = (e) => e.title || e.name;
-  const shown = entries
-    .filter((e) => nameOf(e).toLowerCase().includes(search.toLowerCase()))
-    .sort((a, b) => {
-      if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
-      if (sort.by === 'name') return nameOf(a).localeCompare(nameOf(b)) * sort.dir;
-      return ((a[sort.by] || 0) - (b[sort.by] || 0)) * sort.dir;
-    });
-  if (shown.length === 0) return <Empty icon={Folder}>{search ? 'Nothing matches your search.' : empty}</Empty>;
-
-  const header = (by, label, cls) => (
-    <th className={cls} aria-sort={sort.by === by ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}>
-      <button onClick={() => setSort((s) => ({ by, dir: s.by === by ? -s.dir : 1 }))}>
-        {label}{sort.by === by && (sort.dir === 1 ? <ArrowUp size={13} /> : <ArrowDown size={13} />)}
-      </button>
-    </th>
-  );
-  return (
-    <table>
-      <thead>
-        <tr>
-          {header('name', 'Name', '')}
-          {header('size', 'Size', 'c-size')}
-          {header('modified', 'Changed', 'c-date')}
-          <th className="c-act" aria-label="Actions" />
-        </tr>
-      </thead>
-      <tbody>
-        {shown.map((e) => {
-          const isDir = e.type === 'dir';
-          return (
-            <tr key={e.path} onDoubleClick={() => { if (!isDir) onDownload(e); }}>
-              <td className="c-name">
-                <div className={isDir ? 'dir' : ''}>
-                  {getFileIcon(nameOf(e), isDir)}
-                  {isDir ? <button onClick={() => onOpen(e)}>{nameOf(e)}</button> : <span title={nameOf(e)}>{nameOf(e)}</span>}
-                  {!isDir && e.locked === false && <small>Not encrypted</small>}
-                </div>
-              </td>
-              <td className="c-size">{isDir ? '' : formatBytes(e.size)}</td>
-              <td className="c-date">{formatDate(e.modified)}</td>
-              <td className="c-act" onDoubleClick={(ev) => ev.stopPropagation()}>{actions(e)}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
   );
 }

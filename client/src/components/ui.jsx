@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 let push = () => {};
 
@@ -29,6 +29,29 @@ export function Empty({ icon: Icon, title, children, action }) {
       {children && <p>{children}</p>}
       {action}
     </div>
+  );
+}
+
+/** A button that opens a small list. Choosing from it, a click elsewhere or Escape closes it. */
+export function Menu({ className, label, button, children }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const close = (e) => {
+      const outside = e.type === 'keydown' ? e.key === 'Escape' : !ref.current?.contains(e.target);
+      if (outside) ref.current?.removeAttribute('open');
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, []);
+  return (
+    <details className={`menu ${className}`} ref={ref}>
+      <summary aria-label={label}>{button}</summary>
+      <div onClick={() => ref.current.removeAttribute('open')}>{children}</div>
+    </details>
   );
 }
 

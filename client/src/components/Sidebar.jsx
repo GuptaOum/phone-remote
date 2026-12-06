@@ -1,11 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
 import { EncryptionBadge } from './EncryptionBadge';
-import { toast } from './ui';
+import { Menu, toast } from './ui';
 import {
-  Smartphone, ScreenShare, Camera, Folder, MapPin, Plug, House, LogOut, ShieldOff, ChevronsUpDown, CircleUser,
+  Smartphone, ScreenShare, Camera, Folder, MapPin, Plug, House, LogOut, ShieldOff, ChevronsUpDown, CircleUser, Download,
 } from 'lucide-react';
 
 const PAGES = [
@@ -66,21 +66,6 @@ function DeviceBlock() {
 
 function Account() {
   const { email, logout, api } = useAuth();
-  const menuRef = useRef(null);
-
-  // Like any menu: a click elsewhere or Escape closes it.
-  useEffect(() => {
-    const close = (e) => {
-      const outside = e.type === 'keydown' ? e.key === 'Escape' : !menuRef.current?.contains(e.target);
-      if (outside) menuRef.current?.removeAttribute('open');
-    };
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', close);
-    return () => {
-      document.removeEventListener('pointerdown', close);
-      document.removeEventListener('keydown', close);
-    };
-  }, []);
 
   const signOutEverywhere = async () => {
     if (!window.confirm('Sign out everywhere? This browser, your phones and connected AI agents will all have to sign in again.')) return;
@@ -94,13 +79,11 @@ function Account() {
   };
 
   return (
-    <details className="account" ref={menuRef}>
-      <summary aria-label="Account"><CircleUser size={16} /> <span>{email}</span></summary>
-      <div className="account-menu">
-        <p>{email}</p>
-        <button onClick={signOutEverywhere}><ShieldOff size={15} /> Sign out everywhere</button>
-        <button onClick={logout}><LogOut size={15} /> Sign out</button>
-      </div>
-    </details>
+    <Menu className="account" label="Account" button={<><CircleUser size={16} /> <span>{email}</span></>}>
+      <p>{email}</p>
+      <a href="/phone-remote.apk"><Download size={15} /> Get the phone app</a>
+      <button onClick={signOutEverywhere}><ShieldOff size={15} /> Sign out everywhere</button>
+      <button onClick={logout}><LogOut size={15} /> Sign out</button>
+    </Menu>
   );
 }
