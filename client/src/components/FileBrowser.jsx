@@ -39,7 +39,7 @@ export function formatDate(ts) {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short', year });
 }
 
-/** The entries to show, in order: folders first. */
+/** The entries to show, in order: folders first, always by name. */
 export function arrange(entries, { search, sort, hidden }) {
   const q = search.trim().toLowerCase();
   const byName = (a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true });
@@ -47,7 +47,7 @@ export function arrange(entries, { search, sort, hidden }) {
     .filter((e) => (hidden || !isHidden(e)) && nameOf(e).toLowerCase().includes(q))
     .sort((a, b) => {
       if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
-      if (sort === 'name' || (sort === 'size' && a.type === 'dir')) return byName(a, b);
+      if (sort === 'name' || a.type === 'dir') return byName(a, b);
       return (sort === 'modified' ? when(b) - when(a) : (b.size || 0) - (a.size || 0)) || byName(a, b);
     });
 }

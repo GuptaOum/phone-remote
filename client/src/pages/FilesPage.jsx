@@ -13,13 +13,13 @@ import { Empty, formatBytes, toast } from '../components/ui';
 import { Thumbs, thumbnail } from '../lib/thumbs';
 import {
   Smartphone, Upload, Download, Trash2, RefreshCw, Search, Lock, Loader2, LayoutGrid, List, FolderOpen,
-  Camera, Image as ImageIcon, FileText, ArrowDownToLine, ArrowUp, Film, Music,
+  Camera, Image as ImageIcon, FileText, ArrowDownToLine, ArrowLeft, Film, Music, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 
 const PHONE_ROOT = '/storage/emulated/0';
 const QUICK = [
   ['Downloads', ArrowDownToLine, `${PHONE_ROOT}/Download`],
-  ['Camera', Camera, `${PHONE_ROOT}/DCIM/Camera`],
+  ['Camera photos', Camera, `${PHONE_ROOT}/DCIM/Camera`],
   ['Pictures', ImageIcon, `${PHONE_ROOT}/Pictures`],
   ['Videos', Film, `${PHONE_ROOT}/Movies`],
   ['Music', Music, `${PHONE_ROOT}/Music`],
@@ -79,7 +79,8 @@ export default function FilesPage() {
   const [search, setSearch] = useState('');
   const [dragging, setDragging] = useState(false);
   const [view, setView] = useSaved('pr_files_view', 'grid');
-  const [sort, setSort] = useSaved('pr_files_sort', 'name');
+  const [sort, setSort] = useSaved('pr_files_sort', 'modified');
+  const [panel, setPanel] = useSaved('pr_files_panel', 'hide'); // the folder tree
   const [showHidden, setShowHidden] = useState(false);
   const [selected, setSelected] = useState(null); // path of the entry in the details panel
   const [preview, setPreview] = useState(null); // its picture
@@ -579,6 +580,7 @@ export default function FilesPage() {
   const entries = arrange(all, { search, sort, hidden: showHidden || !onPhone });
   // Only the places this phone has.
   const places = QUICK.filter(([, , path]) => !folders[PHONE_ROOT] || folders[PHONE_ROOT].includes(path.slice(PHONE_ROOT.length + 1).split('/')[0]));
+  const showPanel = panel === 'show';
   const picked = all.find((e) => e.path === selected);
   const browsing = onPhone ? !!selectedDeviceId && phoneOnline : !needsPassword || !!pcPath;
   const loading = (onPhone ? loadingPhone : loadingPc || storage.status === 'loading') && all.length === 0;
@@ -618,7 +620,7 @@ export default function FilesPage() {
                 <input className="input" type="search" aria-label="Search this folder" placeholder="Search this folder" value={search} onChange={(e) => setSearch(e.target.value)} />
               </div>
               <button className="btn primary" disabled={!canUpload} onClick={() => fileInputRef.current?.click()}>
-                <Upload size={16} /> {onPhone ? 'Send files' : pcUploading ? 'Uploading…' : 'Upload'}
+                <Upload size={16} /> {onPhone ? <span>Send<span className="wide-only"> to phone</span></span> : pcUploading ? 'Uploading…' : 'Upload'}
               </button>
               <input
                 ref={fileInputRef}
@@ -636,8 +638,19 @@ export default function FilesPage() {
         {browsing && (
           <div className="files-bar">
             {onPhone && (
-              <button className="btn icon up" title="Up one folder" aria-label="Up one folder" disabled={phonePath === PHONE_ROOT} onClick={() => handlePhoneNavigate(parentOf(phonePath))}>
-                <ArrowUp size={16} />
+              <button
+                className="btn icon panel-toggle"
+                title={showPanel ? 'Hide the folder list' : 'Show the folder list'}
+                aria-label="Folder list"
+                aria-expanded={showPanel}
+                onClick={() => setPanel(showPanel ? 'hide' : 'show')}
+              >
+                {showPanel ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}
+              </button>
+            )}
+            {onPhone && phonePath !== PHONE_ROOT && (
+              <button className="btn icon up" title={`Back to ${phoneSegments.at(-2) || 'Phone'}`} aria-label={`Back to ${phoneSegments.at(-2) || 'Phone'}`} onClick={() => handlePhoneNavigate(parentOf(phonePath))}>
+                <ArrowLeft size={16} />
               </button>
             )}
             {onPhone
@@ -663,7 +676,7 @@ export default function FilesPage() {
       </header>
 
       <div className="files-body">
-        {onPhone && browsing && (
+        {onPhone && browsing && showPanel && (
           <FolderTree root={PHONE_ROOT} current={phonePath} places={places} folders={folders} hidden={showHidden} onOpen={handlePhoneNavigate} onNeed={needFolders} />
         )}
         <div className="files-list">
@@ -673,7 +686,7 @@ export default function FilesPage() {
               : (
                 <>
                   {phonePath === PHONE_ROOT && !search && (
-                    <section className="narrow-only">
+                    <section className={showPanel ? 'narrow-only' : ''}>
                       <h2>Quick access</h2>
                       <div className="quick">
                         {places.map(([label, Icon, path]) => (
@@ -727,7 +740,7 @@ export default function FilesPage() {
         <footer className="files-foot">
           <span>{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>
           {onPhone && hidden > 0 && (
-            <button className="link" onClick={() => setShowHidden(!showHidden)}>{showHidden ? 'Hide system folders' : 'Show hidden'}</button>
+            <button className="link" onClick={() => setShowHidden(!showHidden)}>{showHidden ? 'Hide hidden items' : 'Show hidden items'}</button>
           )}
           {!onPhone && storage.status === 'open' && <VaultPanel vault={storage} />}
           {!onPhone && quota?.quota > 0 && (
