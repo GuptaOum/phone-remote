@@ -5,29 +5,9 @@ import 'package:open_file/open_file.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/file_service.dart';
 
-class FilesScreen extends StatefulWidget {
+class FilesScreen extends StatelessWidget {
   final FileService fileService;
   const FilesScreen({super.key, required this.fileService});
-
-  @override
-  State<FilesScreen> createState() => _FilesScreenState();
-}
-
-class _FilesScreenState extends State<FilesScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabs;
-
-  @override
-  void initState() {
-    super.initState();
-    _tabs = TabController(length: 2, vsync: this);
-  }
-
-  @override
-  void dispose() {
-    _tabs.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -36,24 +16,10 @@ class _FilesScreenState extends State<FilesScreen>
       appBar: AppBar(
         backgroundColor: const Color(0xFF171613),
         title: const Text('Files'),
-        bottom: TabBar(
-          controller: _tabs,
-          indicatorColor: const Color(0xFFFF6A1F),
-          tabs: const [
-            Tab(text: 'PC Files'),
-            Tab(text: 'Send to PC'),
-          ],
-        ),
       ),
       body: _StorageGate(
-        fileService: widget.fileService,
-        child: TabBarView(
-          controller: _tabs,
-          children: [
-            _PcFilesTab(fileService: widget.fileService),
-            _SendToPcTab(fileService: widget.fileService),
-          ],
-        ),
+        fileService: fileService,
+        child: _FileList(fileService: fileService),
       ),
     );
   }
@@ -132,7 +98,7 @@ class _StorageGateState extends State<_StorageGate> {
         const SizedBox(height: 12),
         ElevatedButton(onPressed: _busy ? null : _unlock, child: Text(_busy ? 'Unlocking…' : 'Unlock')),
       ] else if (_state == StorageState.notSetUp) ...[
-        const Text('First choose a storage password in the dashboard: open Files, then PC Server Storage. '
+        const Text('First choose a storage password in the dashboard: open Files, then Server storage. '
             'It encrypts your files so that the server cannot read them.', style: muted),
         const SizedBox(height: 12),
         ElevatedButton(onPressed: _check, child: const Text('Check again')),
@@ -147,22 +113,25 @@ class _StorageGateState extends State<_StorageGate> {
   }
 }
 
-// ── PC Files → Download to Phone ──────────────────────────────────────────
-
-class _PcFilesTab extends StatefulWidget {
+/// The account's files on the server: tap one to save it to this phone, or add
+/// files from this phone.
+class _FileList extends StatefulWidget {
   final FileService fileService;
-  const _PcFilesTab({required this.fileService});
+  const _FileList({required this.fileService});
 
   @override
-  State<_PcFilesTab> createState() => _PcFilesTabState();
+  State<_FileList> createState() => _FileListState();
 }
 
-class _PcFilesTabState extends State<_PcFilesTab> {
+class _FileListState extends State<_FileList> {
+  static const _muted = TextStyle(fontSize: 12, color: Colors.grey);
+
   List<Map<String, dynamic>> _entries = [];
   String _currentPath = '';
   bool _loading = true;
   String? _error;
   final List<String> _breadcrumbs = [];
+  final List<_Upload> _uploads = []; // running or failed; finished ones are in _entries
 
   @override
   void initState() {
@@ -170,22 +139,26 @@ class _PcFilesTabState extends State<_PcFilesTab> {
     _load('');
   }
 
+  void _update(VoidCallback change) {
+    if (mounted) setState(change);
+  }
+
   Future<void> _load(String path) async {
-    setState(() { _loading = true; _error = null; });
+    _update(() => _error = null);
     try {
       final entries = await widget.fileService.listServerFiles(path: path);
-      setState(() { _entries = entries; _currentPath = path; _loading = false; });
+      _update(() { _entries = entries; _currentPath = path; _loading = false; });
     } catch (e) {
-      setState(() { _error = e.toString(); _loading = false; });
+      _update(() { _error = e.toString(); _loading = false; });
     }
   }
 
-  void _navigate(Map<String, dynamic> entry) {
+  void _open(Map<String, dynamic> entry) {
     if (entry['type'] == 'dir') {
       _breadcrumbs.add(_currentPath);
       _load(entry['path'] as String);
     } else {
-      _downloadFile(entry);
+      _download(entry);
     }
   }
 
@@ -194,99 +167,153 @@ class _PcFilesTabState extends State<_PcFilesTab> {
     _load(_breadcrumbs.removeLast());
   }
 
-  Future<void> _downloadFile(Map<String, dynamic> entry) async {
+  Future<void> _download(Map<String, dynamic> entry) async {
     final name = (entry['title'] ?? entry['name']) as String;
-
+    final messenger = ScaffoldMessenger.of(context);
     await Permission.storage.request();
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Downloading $name...'), duration: const Duration(seconds: 60)),
+    messenger.showSnackBar(
+      SnackBar(content: Text('Downloading $name…'), duration: const Duration(seconds: 60)),
     );
     try {
-      final savedPath = await widget.fileService.downloadToPhone(
-        entry, name,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      final savedPath = await widget.fileService.downloadToPhone(entry, name);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(SnackBar(
         content: Text('Saved to Downloads/$name'),
-        action: SnackBarAction(
-          label: 'Open',
-          onPressed: () => OpenFile.open(savedPath),
-        ),
+        action: SnackBarAction(label: 'Open', onPressed: () => OpenFile.open(savedPath)),
       ));
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Download failed: $e')),
-      );
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(SnackBar(content: Text('Download failed: $e')));
+    }
+  }
+
+  Future<void> _pickAndUpload() async {
+    final result = await FilePicker.platform.pickFiles(allowMultiple: true);
+    if (result == null) return;
+
+    final picked = [for (final f in result.files) if (f.path != null) (f.path!, _Upload(f.name))];
+    _update(() => _uploads.insertAll(0, picked.map((p) => p.$2)));
+    for (final (path, upload) in picked) {
+      try {
+        await widget.fileService.uploadToServer(
+          path,
+          onProgress: (sent, total) => _update(() => upload.progress = total > 0 ? sent / total : null),
+        );
+        if (!mounted) continue;
+        // Uploads land in the top folder: show them there.
+        _breadcrumbs.clear();
+        await _load('');
+        _update(() => _uploads.remove(upload));
+      } catch (e) {
+        _update(() => upload.error = e.toString());
+      }
     }
   }
 
   String _formatSize(dynamic bytes) {
     if (bytes == null) return '';
     final b = (bytes as num).toInt();
-    if (b < 1024) return '${b}B';
-    if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(1)}KB';
-    return '${(b / 1024 / 1024).toStringAsFixed(1)}MB';
+    if (b < 1024) return '$b B';
+    if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(1)} KB';
+    return '${(b / 1024 / 1024).toStringAsFixed(1)} MB';
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
-      return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Icon(Icons.error_outline, color: Colors.red, size: 48),
-        const SizedBox(height: 12),
-        Text(_error!, textAlign: TextAlign.center),
-        const SizedBox(height: 12),
-        ElevatedButton(onPressed: () => _load(_currentPath), child: const Text('Retry')),
-      ]));
-    }
-
-    return Column(children: [
-      // Breadcrumb bar
-      if (_breadcrumbs.isNotEmpty)
-        Container(
-          color: const Color(0xFF171613),
-          child: ListTile(
-            leading: const Icon(Icons.arrow_back, color: Color(0xFFFF8F55)),
-            title: Text(
-              _currentPath.isEmpty ? 'Root' : _currentPath,
-              style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
-              overflow: TextOverflow.ellipsis,
-            ),
-            onTap: _goBack,
-          ),
+    return PopScope(
+      canPop: _breadcrumbs.isEmpty,
+      onPopInvokedWithResult: (didPop, _) { if (!didPop) _goBack(); },
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        floatingActionButton: FloatingActionButton.extended(
+          backgroundColor: const Color(0xFFFF6A1F),
+          foregroundColor: const Color(0xFF170800),
+          icon: const Icon(Icons.upload),
+          label: const Text('Upload'),
+          onPressed: _pickAndUpload,
         ),
-
-      if (_entries.isEmpty)
-        const Expanded(child: Center(child: Text('Folder is empty', style: TextStyle(color: Colors.grey))))
-      else
-        Expanded(
-          child: ListView.builder(
-            itemCount: _entries.length,
-            itemBuilder: (ctx, i) {
-              final e = _entries[i];
-              final isDir = e['type'] == 'dir';
-              return ListTile(
-                leading: Icon(
-                  isDir ? Icons.folder : _fileIcon(e['mime'] as String?),
-                  color: isDir ? Colors.amber : const Color(0xFFFF6A1F),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : RefreshIndicator(
+                onRefresh: () => _load(_currentPath),
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.only(bottom: 88), // clear of the button
+                  children: [
+                    if (_breadcrumbs.isNotEmpty)
+                      ListTile(
+                        leading: const Icon(Icons.arrow_back, color: Color(0xFFFF8F55)),
+                        title: Text(_currentPath, overflow: TextOverflow.ellipsis),
+                        onTap: _goBack,
+                      ),
+                    for (final u in _uploads) _uploadRow(u),
+                    if (_error != null)
+                      _message(Icons.error_outline, _error!,
+                          action: ElevatedButton(
+                              onPressed: () => _load(_currentPath), child: const Text('Retry')))
+                    else if (_entries.isEmpty && _uploads.isEmpty)
+                      _message(Icons.folder_open,
+                          'No files yet. Upload one here or in the dashboard.\n'
+                          'Files are encrypted before they leave this phone.')
+                    else
+                      for (final e in _entries) _fileRow(e),
+                  ],
                 ),
-                title: Text((e['title'] ?? e['name']) as String, overflow: TextOverflow.ellipsis),
-                subtitle: isDir ? null : Text(_formatSize(e['size']),
-                    style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                trailing: isDir
-                    ? const Icon(Icons.chevron_right, color: Colors.grey)
-                    : const Icon(Icons.download, color: Color(0xFFFF8F55), size: 20),
-                onTap: () => _navigate(e),
-              );
-            },
-          ),
-        ),
-    ]);
+              ),
+      ),
+    );
+  }
+
+  Widget _message(IconData icon, String text, {Widget? action}) => Padding(
+        padding: const EdgeInsets.fromLTRB(32, 96, 32, 0),
+        child: Column(children: [
+          Icon(icon, size: 48, color: Colors.grey),
+          const SizedBox(height: 12),
+          Text(text, textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey, height: 1.4)),
+          if (action != null) ...[const SizedBox(height: 12), action],
+        ]),
+      );
+
+  Widget _fileRow(Map<String, dynamic> e) {
+    final isDir = e['type'] == 'dir';
+    return ListTile(
+      leading: Icon(
+        isDir ? Icons.folder : _fileIcon(e['mime'] as String?),
+        color: isDir ? Colors.amber : const Color(0xFFFF6A1F),
+      ),
+      title: Text((e['title'] ?? e['name']) as String, overflow: TextOverflow.ellipsis),
+      subtitle: isDir ? null : Text(_formatSize(e['size']), style: _muted),
+      trailing: isDir
+          ? const Icon(Icons.chevron_right, color: Colors.grey)
+          : const Icon(Icons.download, color: Colors.grey, size: 20),
+      onTap: () => _open(e),
+    );
+  }
+
+  Widget _uploadRow(_Upload u) {
+    final failed = u.error != null;
+    return ListTile(
+      leading: Icon(failed ? Icons.error_outline : Icons.upload_file, color: failed ? Colors.red : Colors.grey),
+      title: Text(u.name, overflow: TextOverflow.ellipsis),
+      subtitle: failed
+          ? Text('Upload failed: ${u.error}', style: const TextStyle(fontSize: 12, color: Colors.red))
+          : Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: LinearProgressIndicator(
+                value: u.progress,
+                backgroundColor: const Color(0xFF34312B),
+                color: const Color(0xFFFF6A1F),
+              ),
+            ),
+      trailing: failed
+          ? IconButton(
+              icon: const Icon(Icons.close, size: 20),
+              tooltip: 'Dismiss',
+              onPressed: () => _update(() => _uploads.remove(u)),
+            )
+          : null,
+    );
   }
 
   IconData _fileIcon(String? mime) {
@@ -300,137 +327,9 @@ class _PcFilesTabState extends State<_PcFilesTab> {
   }
 }
 
-// ── Phone Files → Upload to PC ────────────────────────────────────────────
-
-class _SendToPcTab extends StatefulWidget {
-  final FileService fileService;
-  const _SendToPcTab({required this.fileService});
-
-  @override
-  State<_SendToPcTab> createState() => _SendToPcTabState();
-}
-
-class _SendToPcTabState extends State<_SendToPcTab> {
-  final List<_UploadTask> _tasks = [];
-
-  Future<void> _pickAndUpload() async {
-    final result = await FilePicker.platform.pickFiles(allowMultiple: true);
-    if (result == null) return;
-
-    for (final f in result.files) {
-      if (f.path == null) continue;
-      final task = _UploadTask(name: f.name, path: f.path!);
-      setState(() => _tasks.insert(0, task));
-
-      try {
-        await widget.fileService.uploadToServer(
-          f.path!,
-          onProgress: (sent, total) {
-            setState(() => task.progress = total > 0 ? sent / total : 0);
-          },
-        );
-        setState(() => task.done = true);
-      } catch (e) {
-        setState(() { task.error = e.toString(); });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(children: [
-      Padding(
-        padding: const EdgeInsets.all(20),
-        child: SizedBox(
-          width: double.infinity,
-          height: 52,
-          child: ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFFF6A1F),
-              foregroundColor: const Color(0xFF170800),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            icon: const Icon(Icons.upload_file),
-            label: const Text('Pick Files to Send to PC', style: TextStyle(fontSize: 15)),
-            onPressed: _pickAndUpload,
-          ),
-        ),
-      ),
-      const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 20),
-        child: Text(
-          'Files are encrypted on this phone before they are uploaded',
-          style: TextStyle(color: Colors.grey, fontSize: 12),
-          textAlign: TextAlign.center,
-        ),
-      ),
-      const SizedBox(height: 16),
-      if (_tasks.isEmpty)
-        const Expanded(
-          child: Center(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.upload, size: 56, color: Colors.grey),
-              SizedBox(height: 12),
-              Text('No uploads yet', style: TextStyle(color: Colors.grey)),
-            ]),
-          ),
-        )
-      else
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: _tasks.length,
-            itemBuilder: (ctx, i) {
-              final t = _tasks[i];
-              return Card(
-                color: const Color(0xFF171613),
-                margin: const EdgeInsets.only(bottom: 10),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [
-                      const Icon(Icons.insert_drive_file, size: 18, color: Color(0xFFFF8F55)),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(t.name, overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w500))),
-                      if (t.done) const Icon(Icons.check_circle, color: Colors.green, size: 18)
-                      else if (t.error != null) const Icon(Icons.error, color: Colors.red, size: 18),
-                    ]),
-                    if (!t.done && t.error == null) ...[
-                      const SizedBox(height: 8),
-                      LinearProgressIndicator(
-                        value: t.progress,
-                        backgroundColor: const Color(0xFF34312B),
-                        color: const Color(0xFFFF6A1F),
-                      ),
-                      const SizedBox(height: 4),
-                      Text('${(t.progress * 100).toStringAsFixed(0)}%',
-                          style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                    ],
-                    if (t.error != null) ...[
-                      const SizedBox(height: 6),
-                      Text(t.error!, style: const TextStyle(color: Colors.red, fontSize: 12)),
-                    ],
-                    if (t.done)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 4),
-                        child: Text('Uploaded, encrypted', style: TextStyle(color: Colors.green, fontSize: 12)),
-                      ),
-                  ]),
-                ),
-              );
-            },
-          ),
-        ),
-    ]);
-  }
-}
-
-class _UploadTask {
+class _Upload {
   final String name;
-  final String path;
-  double progress = 0;
-  bool done = false;
+  double? progress;
   String? error;
-  _UploadTask({required this.name, required this.path});
+  _Upload(this.name);
 }
