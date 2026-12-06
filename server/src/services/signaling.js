@@ -259,13 +259,19 @@ async function authenticateSocket(token) {
  * encrypted. The server only remembers it to give a clear answer instead of a
  * timeout, and to forget the location it had cached.
  */
-function setPrivateMode(ws, on) {
+function setPrivateMode(ws, on, locationSealed) {
   ws.privateMode = on;
-  if (on) accounts.get(ws.userId)?.lastLocation.delete(ws.deviceId);
+  // Paired with a browser: its location now goes to that browser only.
+  ws.locationSealed = locationSealed;
+  if (on || locationSealed) accounts.get(ws.userId)?.lastLocation.delete(ws.deviceId);
 }
 
 function isPrivate(userId, deviceId) {
   return !!getPhoneSocket(userId, deviceId, 'e2e1')?.privateMode;
+}
+
+function isLocationSealed(userId, deviceId) {
+  return !!getPhoneSocket(userId, deviceId, 'e2e1')?.locationSealed;
 }
 
 const PRIVATE_MESSAGE = 'This phone is in Private mode, so only browsers paired with it can control it and AI agents cannot. Ask the user to turn Private mode off in the phone app (the lock at the top) if they want you to use it.';
@@ -754,7 +760,7 @@ function setupSignaling(wss, app) {
             if (msg.agent) ws.agent = msg.agent;
             if (Array.isArray(msg.caps) && msg.caps.length) ws.caps = msg.caps;
             if (!Array.isArray(ws.caps)) ws.caps = [];
-            if (msg.agent === 'service') setPrivateMode(ws, msg.privateMode === true);
+            if (msg.agent === 'service') setPrivateMode(ws, msg.privateMode === true, msg.locationSealed === true);
 
             // Screen metrics: the background service reads the true display
             // bounds; the Flutter UI reports its own window, which excludes the
@@ -908,10 +914,10 @@ function setupSignaling(wss, app) {
           }
           break;
         }
-        // The phone's Private mode switch was flipped.
+        // The phone's Private mode switch was flipped, or a browser paired or removed.
         case 'private_mode':
           if (ws.role !== 'phone') return;
-          setPrivateMode(ws, msg.on === true);
+          setPrivateMode(ws, msg.on === true, msg.locationSealed === true);
           relayToWatchers({ type: 'private_mode', on: msg.on === true });
           break;
 
@@ -1429,5 +1435,5 @@ const bcast = (targets, msg) => {
 module.exports = {
   setupSignaling, presence, revokeDevice, signOutUser,
   sendToPhone, controlPhone, deviceSupports,
-  isPrivate, PRIVATE_MESSAGE, getLastLocation, getDeviceScreenSize, requestFromPhone, captureScreenshot, uploadToPhone, downloadFromPhone,
+  isPrivate, isLocationSealed, PRIVATE_MESSAGE, getLastLocation, getDeviceScreenSize, requestFromPhone, captureScreenshot, uploadToPhone, downloadFromPhone,
 };

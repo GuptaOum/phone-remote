@@ -62,7 +62,7 @@ export function EncryptionBadge() {
           <>
             <p className={status === 'failed' ? 'e2e-bad' : ''} role="status">
               {status === 'on'
-                ? 'Files, taps, typing, location, screenshots and live video can be read only by this browser and your phone, not by the server.'
+                ? `What this browser and your phone send each other, and your phone’s location, can be read only by the two of them.${phoneInfo.privateMode ? '' : ' To also block AI agents and a hacked server, turn on Private mode in the app.'}`
                 : status === 'failed' ? (FAILED[reason] || FAILED.no_answer) : 'Waiting for the phone…'}
             </p>
             <div className="e2e-actions">

@@ -75,7 +75,7 @@ class ConnectionForegroundService : Service() {
                 put("timestamp", System.currentTimeMillis())
             }
             E2e.confirmedSessions().forEach { sealTo(it, json.toString()) }
-            send(json.toString()) // dropped in Private mode
+            send(json.toString()) // dropped when a browser is paired
         }
         @Deprecated("Deprecated in API level 29")
         override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
@@ -295,6 +295,7 @@ class ConnectionForegroundService : Service() {
                                         "file_media", "e2e1",
                                     )))
                                     put("privateMode", E2e.isPrivate)
+                                    put("locationSealed", E2e.isPaired)
                                 }
                                 webSocket.send(reg.toString())
                                 // Capture survives a socket blip. Tell the server so a
@@ -522,6 +523,7 @@ class ConnectionForegroundService : Service() {
 
     /** Encrypted, to one browser tab. `bytes` is file or picture data beside the JSON. */
     private fun sealTo(s: E2e.Session, json: String, bytes: ByteArray = ByteArray(0), len: Int = bytes.size) {
+        if (E2e.session(s.sid) !== s) return // ended, or its browser was removed
         try {
             E2e.seal(s, json, bytes, len) { n, box ->
                 wire(JSONObject().put("type", "e2e").put("to", s.tab).put("sid", s.sid).put("n", n).put("box", box).toString())
@@ -587,6 +589,7 @@ class ConnectionForegroundService : Service() {
         val kind = o.optString("kind")
         val s = rtcSessions[kind + ":" + o.optString("to")]
         if (o.optString("type") != "rtc_answer" || s == null) return send(text)
+        if (E2e.session(s.sid) !== s) return // ended, or its browser was removed
         val answer = JSONObject().put("type", "rtc_answer").put("kind", kind).put("sdp", o.getString("sdp"))
         try {
             E2e.seal(s, answer.toString()) { n, box -> wire(o.put("sdp", "${E2e.SEALED_SDP}${s.sid}:$n:$box").toString()) }
@@ -600,11 +603,28 @@ class ConnectionForegroundService : Service() {
         if (E2e.isPrivate) {
             // Calls set up before this may not be encrypted end to end.
             rtcSessions.clear()
-            if (ScreenCaptureService.instance?.isStreaming == true) stopScreenStreaming() else stopScreenRtc()
-            if (CameraForegroundService.instance?.isStreaming == true) stopCamera() else stopCameraRtc()
+            stopAllVideo()
         }
-        send(JSONObject().put("type", "private_mode").put("on", E2e.isPrivate).toString())
-        if (!E2e.isPrivate) sendLastLocation()
+        tellServer()
+    }
+
+    /** The user paired a browser in the app. */
+    fun onBrowserPaired() = handler.post { tellServer() }
+
+    /** The user removed a browser: whatever it is watching ends now. */
+    fun onBrowserRemoved() = handler.post {
+        stopAllVideo()
+        tellServer()
+    }
+
+    private fun stopAllVideo() {
+        if (ScreenCaptureService.instance?.isStreaming == true) stopScreenStreaming() else stopScreenRtc()
+        if (CameraForegroundService.instance?.isStreaming == true) stopCamera() else stopCameraRtc()
+    }
+
+    private fun tellServer() {
+        send(JSONObject().put("type", "private_mode").put("on", E2e.isPrivate).put("locationSealed", E2e.isPaired).toString())
+        sendLastLocation()
     }
 
     // ── Live-frame flow control ──────────────────────────────────────────────

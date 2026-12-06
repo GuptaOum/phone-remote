@@ -163,6 +163,24 @@ test('Private mode: AI tools are told why, and the cached location is forgotten'
   assert.doesNotMatch(await tool(token, 'get_location', args), /Private mode/);
 });
 
+test('a paired phone: AI tools still work, but its location is no longer here', async () => {
+  const token = await account('paired@example.com');
+  const p = await phone(token, 'paired-phone');
+  const args = { deviceId: 'paired-phone' };
+  p.send({ type: 'location', lat: 12.5, lng: 77.25, accuracy: 5, timestamp: Date.now() });
+  await sleep(200);
+  p.send({ type: 'private_mode', on: false, locationSealed: true });
+  await sleep(200);
+  assert.match(await tool(token, 'get_location', args), /paired with a browser/);
+  assert.doesNotMatch(await tool(token, 'get_ui_tree', args), /Private mode/);
+
+  // The last browser was removed: it is shared again.
+  p.send({ type: 'private_mode', on: false, locationSealed: false });
+  p.send({ type: 'location', lat: 13.5, lng: 77.25, accuracy: 5, timestamp: Date.now() });
+  await sleep(200);
+  assert.match(await tool(token, 'get_location', args), /13\.5/);
+});
+
 test('Private mode survives the phone reconnecting', async () => {
   const token = await account('again@example.com');
   await phone(token, 'again-phone', { privateMode: true });

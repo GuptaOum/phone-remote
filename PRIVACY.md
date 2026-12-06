@@ -36,7 +36,7 @@ connections (HTTPS and secure WebSockets):
 - notifications, including one-time codes
 - the list of installed apps and their storage use
 - file lists and the files you transfer
-- the phone's location
+- the phone's location (once a browser is paired, only end-to-end encrypted)
 
 The server does not write any of these to a database or disk. The phone's last
 known location is cached in server memory so it can be shown to you, and is

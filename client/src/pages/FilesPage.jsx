@@ -482,8 +482,17 @@ export default function FilesPage() {
     if (pcBusy || !vault) return;
     setPcBusy(entry.path);
     try {
+      // A newer, encrypted file may have the same name: ask the server, not this
+      // page, which may be out of date.
+      const locked = await vault.lockName(entry.name);
+      const list = await api(`/api/files?path=${encodeURIComponent(pcPath)}`);
+      if (!list.ok) throw new Error(`HTTP ${list.status}`);
+      if ((await list.json()).entries.some((e) => e.name === locked)) {
+        throw new Error(`there is already an encrypted file called "${entry.name}". Delete the one you do not want first.`);
+      }
       await storeEncrypted(await fetchPcFile(entry), entry.name, pcPath);
-      await api(`/api/files?path=${encodeURIComponent(entry.path)}`, { method: 'DELETE' });
+      const gone = await api(`/api/files?path=${encodeURIComponent(entry.path)}`, { method: 'DELETE' });
+      if (!gone.ok) throw new Error('the encrypted copy is saved, but the old file could not be deleted. Delete it yourself.');
     } catch (err) {
       alert(`Could not encrypt it: ${err.message}`);
     } finally {

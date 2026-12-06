@@ -87,7 +87,9 @@ class _EncryptionScreenState extends State<EncryptionScreen> {
   }
 
   Future<void> _remove(Map peer) async {
-    if (await _ask('Remove ${peer['name']}?', 'That browser will have to pair again.', 'Remove')) {
+    if (await _ask('Remove ${peer['name']}?', 
+        'Its live video stops now, and it will have to pair again. If it is lost or stolen, '
+            'also use Sign out everywhere in the dashboard.', 'Remove')) {
       await _call('e2eRemove', {'id': peer['id']});
     }
   }

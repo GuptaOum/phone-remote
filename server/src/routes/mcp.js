@@ -500,6 +500,9 @@ function createPhoneRemoteServer() {
     { deviceId: z.string().describe('Device id from list_devices') },
     async ({ deviceId }, { authInfo }) => {
       const loc = signaling.getLastLocation(authInfo.userId, deviceId);
+      if (!loc && signaling.isLocationSealed(authInfo.userId, deviceId)) {
+        return textResult('This phone is paired with a browser for end-to-end encryption, so its location is sent only to that browser and you cannot read it here. The user can see it on the dashboard\'s Location page.', true);
+      }
       if (!loc) return textResult('No location has been reported for this device yet.', true);
       return textResult({ lat: loc.lat, lng: loc.lng, accuracy: loc.accuracy, altitude: loc.altitude, at: new Date(loc.timestamp).toISOString() });
     }

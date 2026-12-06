@@ -202,6 +202,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "e2ePairConfirm" -> {
                     E2e.pairConfirm(call.argument<Boolean>("match") == true)
+                    ConnectionForegroundService.instance?.onBrowserPaired()
                     result.success(null)
                     return@setMethodCallHandler
                 }
@@ -212,6 +213,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "e2eRemove" -> {
                     E2e.remove(call.argument<String>("id") ?: "")
+                    ConnectionForegroundService.instance?.onBrowserRemoved()
                     result.success(null)
                     return@setMethodCallHandler
                 }

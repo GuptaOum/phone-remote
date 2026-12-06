@@ -46,6 +46,10 @@ object E2e {
     @Volatile var isPrivate = false
         private set
 
+    /** A browser is paired, so this phone's location goes out only encrypted. */
+    @Volatile var isPaired = false
+        private set
+
     @Synchronized
     fun init(ctx: Context) {
         if (prefs != null) return
@@ -62,6 +66,7 @@ object E2e {
             Log.e(TAG, "e2e: paired browsers unreadable: $e")
             peers.clear()
         }
+        isPaired = peers.isNotEmpty()
     }
 
     // ── This phone's key ─────────────────────────────────────────────────────
@@ -94,6 +99,7 @@ object E2e {
     }
 
     private fun savePeers() {
+        isPaired = peers.isNotEmpty()
         val o = JSONObject()
         for ((bid, p) in peers) o.put(bid, JSONObject().put("pub", b64(p.pub)).put("name", p.name).put("at", p.at))
         prefs!!.edit().putString("peers", o.toString()).commit()
@@ -129,9 +135,11 @@ object E2e {
 
     /** May this message leave the phone unencrypted? */
     fun maySendPlain(text: String): Boolean {
-        if (!isPrivate) return true
+        // Looking for the word first: most messages need no second parsing.
+        if (!isPrivate && !(isPaired && text.contains("\"location\""))) return true
         val o = try { JSONObject(text) } catch (_: Exception) { return false }
         val type = o.optString("type")
+        if (!isPrivate) return type != "location"
         return type in PLAIN_OUT || (type == "rtc_answer" && o.optString("sdp").startsWith(SEALED_SDP))
     }
 

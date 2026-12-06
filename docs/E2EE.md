@@ -4,10 +4,12 @@ A browser and a phone can be **paired**. From then on, what passes between them 
 
 | | Not paired | Paired | Paired, Private mode on |
 |---|---|---|---|
-| Server can read files, typing, location, screenshots sent to this dashboard | Yes | No | No |
-| Server can join the live screen or camera video | Yes | No | No |
-| A hacked server can send commands to the phone | Yes | Yes | **No** |
+| Server can read what this dashboard and the phone send each other: files, typing, screenshots, live video | Yes | No | No |
+| Server can read the phone's location | Yes | No | No |
+| A hacked server can give the phone its own commands (open files, take screenshots, start a video of its own) | Yes | Yes | **No** |
 | AI agents (MCP) work | Yes | Yes | No |
+
+Pairing also ends plain location: the phone sends it only to paired browsers, so AI agents and browsers that are not paired no longer get it. Removing a browser stops all live video at once.
 
 AI agents need the server to read the phone's answers, so that path cannot be end-to-end encrypted. **Private mode** is the choice between the two: while it is on, the phone refuses everything that is not encrypted.
 
@@ -59,7 +61,7 @@ The server still sees how many files there are, their sizes and dates, and any f
 
 - **The dashboard's own code comes from the server.** A hacked server could send a page that leaks what you see. This is true of every web app; only an installed client would fix it.
 - **Who and when.** The server still sees that you are connected, message sizes and timing, and when a stream starts.
-- **Without Private mode**, the phone still obeys the server's ordinary (AI agent) commands.
+- **Without Private mode**, the phone still obeys the server's ordinary (AI agent) commands, so a hacked server could use them to look at the phone.
 - **Availability.** The server can always refuse to deliver.
 - **A stolen unlocked phone or computer**, or malware on either.
 
