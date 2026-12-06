@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
 import { uploadSealed } from '../e2e/upload';
 import { useVault } from '../e2e/useVault';
 import { isLockedName, plainSize } from '../e2e/vault';
+import { FolderTree } from '../components/FolderTree';
 import { VaultPanel } from '../components/VaultPanel';
 import { NoPhone } from '../components/NoPhone';
 import { FileBrowser, FileDetails, FileSkeleton, Crumbs, arrange, canPreview, hiddenCount } from '../components/FileBrowser';
@@ -11,7 +13,7 @@ import { Empty, formatBytes, toast } from '../components/ui';
 import { Thumbs, thumbnail } from '../lib/thumbs';
 import {
   Smartphone, Upload, Download, Trash2, RefreshCw, Search, Lock, Loader2, LayoutGrid, List, FolderOpen,
-  Camera, Image as ImageIcon, FileText, ArrowDownToLine,
+  Camera, Image as ImageIcon, FileText, ArrowDownToLine, ArrowUp, Film, Music,
 } from 'lucide-react';
 
 const PHONE_ROOT = '/storage/emulated/0';
@@ -19,6 +21,8 @@ const QUICK = [
   ['Downloads', ArrowDownToLine, `${PHONE_ROOT}/Download`],
   ['Camera', Camera, `${PHONE_ROOT}/DCIM/Camera`],
   ['Pictures', ImageIcon, `${PHONE_ROOT}/Pictures`],
+  ['Videos', Film, `${PHONE_ROOT}/Movies`],
+  ['Music', Music, `${PHONE_ROOT}/Music`],
   ['Documents', FileText, `${PHONE_ROOT}/Documents`],
 ];
 
@@ -29,6 +33,8 @@ function useSaved(key, first) {
 }
 
 const shortPath = (path) => path.replace(PHONE_ROOT, '').replace(/^\//, '') || 'the phone';
+
+const parentOf = (path) => confinePhonePath(path.slice(0, path.lastIndexOf('/')));
 
 function confinePhonePath(path) {
   let raw = (path || PHONE_ROOT).replace(/\\/g, '/').replace(/\/+/g, '/').trim();
@@ -80,7 +86,10 @@ export default function FilesPage() {
   const closeDetails = useCallback(() => setSelected(null), []);
 
   // The phone
-  const [phonePath, setPhonePath] = useState(() => confinePhonePath(sessionStorage.getItem('pr_phone_path')));
+  const nav = useNavigate();
+  const location = useLocation();
+  const [phonePath, setPhonePath] = useState(() => confinePhonePath(location.state?.path || sessionStorage.getItem('pr_phone_path')));
+  const [folders, setFolders] = useState({}); // path -> the names of the folders in it
   const [phoneFiles, setPhoneFiles] = useState([]);
   const [loadingPhone, setLoadingPhone] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(null); // { id, name, percent }
@@ -102,13 +111,35 @@ export default function FilesPage() {
   const phonePathRef = useRef(phonePath);
   phonePathRef.current = phonePath;
 
-  // Save active tab
-  const handleTabChange = (tab) => {
-    setActiveTab(tab);
+  // Every folder is a step in the browser's history, so Back goes to the one before.
+  // The path is kept in the history's state, not in the address: nginx logs addresses.
+  const goTo = (tab, path, replace = false) => nav('/files', { replace, state: { tab, path } });
+  const handleTabChange = (tab) => goTo(tab, phonePath);
+  const handlePhoneNavigate = (path) => {
+    const safe = confinePhonePath(path);
+    if (safe === phonePath) requestPhoneFiles(safe);
+    else goTo('phone', safe);
+  };
+
+  useEffect(() => {
+    const to = location.state;
+    if (!to?.path) {
+      goTo(activeTab, phonePath, true);
+      return;
+    }
     setSearch('');
     setSelected(null);
-    sessionStorage.setItem('pr_files_tab', tab);
-  };
+    if (to.tab !== activeTab) {
+      setActiveTab(to.tab);
+      sessionStorage.setItem('pr_files_tab', to.tab);
+    }
+    if (to.path !== phonePath) {
+      setPhoneFiles([]);
+      setPhonePath(to.path);
+      sessionStorage.setItem('pr_phone_path', to.path);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key]);
 
   // ── Phone File System Operations ──────────────────────────────────────────
 
@@ -127,15 +158,25 @@ export default function FilesPage() {
     }
   }, [activeTab, phonePath, requestPhoneFiles]);
 
-  const handlePhoneNavigate = (newPath) => {
-    const safe = confinePhonePath(newPath);
-    if (safe !== phonePath) setPhoneFiles([]);
-    setSearch('');
-    setSelected(null);
-    setPhonePath(safe);
-    sessionStorage.setItem('pr_phone_path', safe);
-    requestPhoneFiles(safe);
-  };
+  // For the folder tree.
+  const needFolders = useCallback((path) => {
+    if (!selectedDeviceId || !phoneOnline) return;
+    sendRaw({ type: 'pf_list', path, id: `tree-${Math.random().toString(36).slice(2)}` });
+  }, [selectedDeviceId, phoneOnline, sendRaw]);
+
+  useEffect(() => setFolders({}), [selectedDeviceId]);
+
+  // Backspace: up one folder.
+  useEffect(() => {
+    if (activeTab !== 'phone' || phonePath === PHONE_ROOT) return undefined;
+    const up = (e) => {
+      if (e.key !== 'Backspace' || e.target.closest('input, select, textarea, dialog')) return;
+      goTo('phone', parentOf(phonePath));
+    };
+    document.addEventListener('keydown', up);
+    return () => document.removeEventListener('keydown', up);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, phonePath]);
 
   const handlePhoneDownload = (entry) => {
     const id = Math.random().toString(36).slice(2);
@@ -172,6 +213,7 @@ export default function FilesPage() {
           break;
 
         case 'pf_list_result':
+          setFolders((f) => ({ ...f, [msg.path]: (msg.entries || []).filter((e) => e.type === 'dir').map((e) => e.name) }));
           if (msg.path === phonePath || msg.path === confinePhonePath(phonePath)) {
             setPhoneFiles(msg.entries || []);
             setLoadingPhone(false);
@@ -224,6 +266,7 @@ export default function FilesPage() {
 
         case 'pf_error':
           if (String(msg.id).startsWith('up-')) break; // the transfer list shows it
+          if (String(msg.id).startsWith('tree-')) break; // a folder that cannot be opened
           if (String(msg.id).startsWith('look-')) { // no preview, then
             activeDownloadsRef.current.delete(msg.id);
             break;
@@ -534,6 +577,8 @@ export default function FilesPage() {
   const all = onPhone ? phoneFiles : pcFiles;
   const hidden = hiddenCount(all);
   const entries = arrange(all, { search, sort, hidden: showHidden || !onPhone });
+  // Only the places this phone has.
+  const places = QUICK.filter(([, , path]) => !folders[PHONE_ROOT] || folders[PHONE_ROOT].includes(path.slice(PHONE_ROOT.length + 1).split('/')[0]));
   const picked = all.find((e) => e.path === selected);
   const browsing = onPhone ? !!selectedDeviceId && phoneOnline : !needsPassword || !!pcPath;
   const loading = (onPhone ? loadingPhone : loadingPc || storage.status === 'loading') && all.length === 0;
@@ -590,6 +635,11 @@ export default function FilesPage() {
         </div>
         {browsing && (
           <div className="files-bar">
+            {onPhone && (
+              <button className="btn icon up" title="Up one folder" aria-label="Up one folder" disabled={phonePath === PHONE_ROOT} onClick={() => handlePhoneNavigate(parentOf(phonePath))}>
+                <ArrowUp size={16} />
+              </button>
+            )}
             {onPhone
               ? <Crumbs root="Phone" segments={phoneSegments} onGo={(n) => handlePhoneNavigate([PHONE_ROOT, ...phoneSegments.slice(0, n)].join('/'))} />
               : <Crumbs root="All files" segments={pcSegments} onGo={(n) => openPcFolder(pcSegments.slice(0, n).join('/'))} />}
@@ -613,6 +663,9 @@ export default function FilesPage() {
       </header>
 
       <div className="files-body">
+        {onPhone && browsing && (
+          <FolderTree root={PHONE_ROOT} current={phonePath} places={places} folders={folders} hidden={showHidden} onOpen={handlePhoneNavigate} onNeed={needFolders} />
+        )}
         <div className="files-list">
           {onPhone ? (
             !selectedDeviceId ? <NoPhone />
@@ -620,10 +673,10 @@ export default function FilesPage() {
               : (
                 <>
                   {phonePath === PHONE_ROOT && !search && (
-                    <section>
+                    <section className="narrow-only">
                       <h2>Quick access</h2>
                       <div className="quick">
-                        {QUICK.map(([label, Icon, path]) => (
+                        {places.map(([label, Icon, path]) => (
                           <button key={path} onClick={() => handlePhoneNavigate(path)}><Icon size={22} strokeWidth={1.75} /><b>{label}</b></button>
                         ))}
                       </div>
