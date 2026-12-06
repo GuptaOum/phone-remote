@@ -141,7 +141,7 @@ Then just say *"run my good night routine"*, or schedule it.
 - **Live screen and camera** in the browser, with touch control. Fast and smooth, up to 60 fps.
 - **File manager** in the browser: browse the phone, drag and drop to upload, download.
 - **Works anywhere.** Phone and computer don't need to be on the same Wi-Fi, and the stream keeps going when the phone switches from Wi-Fi to mobile data.
-- **End-to-end encryption.** Pair your browser with your phone and the server can no longer read what they send each other, or your location. Private mode also blocks every other way in. Files you keep in PC Server Storage are locked with a password only you know. [How it works](docs/E2EE.md).
+- **End-to-end encryption.** Pair your browser with your phone and the server can no longer read what they send each other, or your location. Private mode also blocks every other way in. Files you keep in Server storage are locked with a password only you know. [How it works](docs/E2EE.md).
 - **Runs in the background.** Close the app and everything keeps working.
 - **Safe by default.** Agents only see the phones of the account that approved them, and risky actions (uninstall, clear data) are marked so your agent asks first.
 

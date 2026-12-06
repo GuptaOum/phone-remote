@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
     "@reduxjs/toolkit": "^2.13.0",
     "lucide-react": "^1.64.0",
     "react": "^19.3.1",

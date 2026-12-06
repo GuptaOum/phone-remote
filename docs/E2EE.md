@@ -46,7 +46,7 @@ A server that swaps the keys makes the codes differ. It cannot search for keys t
 
 ## Files kept on the server
 
-**PC Server Storage** works without pairing: files are encrypted before they are uploaded, so the server stores them without being able to read them or their names.
+**Server storage** works without pairing: files are encrypted before they are uploaded, so the server stores them without being able to read them or their names.
 
 - **One random key per account** encrypts everything. The server keeps two locked copies of it: one locked with your **storage password** (PBKDF2-SHA256, 600,000 rounds), one with a 160-bit **recovery code** shown once. It has neither of those, so it cannot open either copy.
 - **Contents.** Each file gets its own key, and is encrypted in 1 MiB pieces with AES-256-GCM. A piece that was changed, moved, removed or taken from another file does not decrypt, and neither does a file the server has renamed.

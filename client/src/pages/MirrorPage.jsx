@@ -1,25 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useDevice } from '../context/DeviceContext';
 import { useRtcStream } from '../hooks/useRtcStream';
+import { NoPhone } from '../components/NoPhone';
+import { Empty } from '../components/ui';
 import {
-  Play,
-  Square,
-  ArrowLeft,
-  Home,
-  Layers,
-  Power,
-  Volume2,
-  Volume1,
-  Camera,
-  Type,
-  Bell,
-  Zap,
-  AlertCircle,
-  ChevronUp,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  CircleDot,
+  Play, Square, ArrowLeft, Home, Layers, Power, Volume2, Volume1, Camera, Bell, Zap, SendHorizontal, Loader2,
+  ChevronUp, ChevronDown, ChevronLeft, ChevronRight, CircleDot,
 } from 'lucide-react';
 
 // sessionStorage holds the id of the device this tab is streaming, so a page
@@ -52,12 +38,10 @@ export default function MirrorPage() {
   const [streamStarting, setStreamStarting] = useState(false);
   const [streamError, setStreamError] = useState('');
   const [notice, setNotice] = useState('');
-  const [showTypeModal, setShowTypeModal] = useState(false);
   const [typeText, setTypeText] = useState('');
   const [pressSubmit, setPressSubmit] = useState(false);
   const [usePaste, setUsePaste] = useState(false);
   const [takingScreenshot, setTakingScreenshot] = useState(false);
-  const [showFlashMenu, setShowFlashMenu] = useState(false);
 
   const canvasRef = useRef(null);
   const videoRef = useRef(null);
@@ -497,7 +481,6 @@ export default function MirrorPage() {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (
-        showTypeModal ||
         ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
       ) {
         return;
@@ -536,7 +519,7 @@ export default function MirrorPage() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [streaming, showTypeModal, sendControl]);
+  }, [streaming, sendControl]);
 
   // Type Text Handler
   const handleSendText = (e) => {
@@ -551,7 +534,6 @@ export default function MirrorPage() {
       }, 150);
     }
     setTypeText('');
-    setShowTypeModal(false);
   };
 
   const handleScreenshot = () => {
@@ -560,7 +542,7 @@ export default function MirrorPage() {
     clearTimeout(screenshotTimeoutRef.current);
     screenshotTimeoutRef.current = setTimeout(() => {
       setTakingScreenshot(false);
-      showNotice('Screenshot timed out — the phone did not respond.');
+      showNotice('The phone did not send the screenshot. Try again.');
     }, 15000);
   };
 
@@ -570,593 +552,141 @@ export default function MirrorPage() {
 
   const handleFlash = (count) => {
     sendRaw({ type: 'flash', count });
-    setShowFlashMenu(false);
   };
 
-  if (!selectedDeviceId) {
-    return (
-      <div className="empty-mirror-view">
-        <AlertCircle size={36} color="var(--amber)" />
-        <h2>No Device Selected</h2>
-        <p>Please return to the Devices tab and select an Android phone.</p>
-      </div>
-    );
-  }
+  if (!selectedDeviceId) return <NoPhone />;
 
   const linkDown = wsStatus !== 'connected';
   const resuming = hasIntent() && !streaming;
   let overlayTitle;
   let overlayText;
   if (linkDown) {
-    overlayTitle = 'Connection Lost';
-    overlayText = resuming
-      ? 'Reconnecting to the server. The stream will resume automatically.'
-      : 'Reconnecting to the server…';
+    overlayTitle = 'Connection lost';
+    overlayText = resuming ? 'Reconnecting. The picture comes back by itself.' : 'Reconnecting…';
   } else if (!phoneOnline) {
-    overlayTitle = resuming ? 'Waiting for Phone to Reconnect' : 'Waiting for Device';
-    overlayText = resuming
-      ? 'The stream will resume automatically when the phone is back online.'
-      : 'Ensure the Phone Remote companion app is running on the device.';
+    overlayTitle = resuming ? 'Waiting for the phone' : 'The phone is offline';
+    overlayText = resuming ? 'The picture comes back by itself.' : 'Open the app on the phone to connect it.';
   } else if (streamStarting) {
-    overlayTitle = 'Starting Stream...';
-    overlayText = 'Connecting to phone display. Please grant permission if prompted on the device.';
+    overlayTitle = 'Starting…';
+    overlayText = 'If the phone asks for permission, allow it.';
   } else {
-    overlayTitle = 'Phone Connected';
-    overlayText = 'Screen mirroring is ready. Press Start Streaming to view and interact.';
+    overlayTitle = 'Ready';
+    overlayText = 'See this phone’s screen and control it with your mouse and keyboard.';
   }
   const controlsDisabled = !phoneOnline || linkDown;
 
+  // A control: its icon, name and what it does.
+  const key = (Icon, label, onClick, { title = label, cls = '', disabled = false } = {}) => (
+    <button className={`btn ${cls}`} title={title} aria-label={title} disabled={controlsDisabled || disabled} onClick={onClick}>
+      <Icon size={17} />{label && <span>{label}</span>}
+    </button>
+  );
+
   return (
-    <div className="mirror-view-container">
-      {/* Phone Screen Frame */}
-      <div className="phone-display-area">
-        <div
-          className={`phone-chassis ${frameSize.w > frameSize.h ? 'landscape' : 'portrait'}`}
-          style={{ aspectRatio: `${frameSize.w} / ${frameSize.h}`, '--ar': frameSize.w / frameSize.h }}
-        >
+    <div className="mirror">
+      <div className="stage">
+        <div className={`screen ${frameSize.w > frameSize.h ? 'landscape' : ''}`} style={{ '--ar': frameSize.w / frameSize.h }}>
           <canvas
             ref={canvasRef}
-            className={`phone-canvas ${streaming ? 'active-stream' : 'inert-stream'}`}
+            className={streaming ? 'live' : ''}
             onPointerDown={handlePointerDown}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerCancel}
             onWheel={handleWheel}
           />
-          <video
-            ref={videoRef}
-            className="phone-video"
-            autoPlay
-            playsInline
-            muted
-            style={{ opacity: streaming && rtc.videoActive ? 1 : 0 }}
-          />
+          <video ref={videoRef} autoPlay playsInline muted style={{ opacity: streaming && rtc.videoActive ? 1 : 0 }} />
 
           {!streaming && (
-            <div className="stream-overlay">
-              <div className="overlay-content">
-                <h3>{overlayTitle}</h3>
-                <p>{overlayText}</p>
-                {streamError && <p className="stream-error">{streamError}</p>}
-                <button
-                  className="btn primary stream-btn"
-                  onClick={handleToggleStream}
-                  disabled={!streamStarting && controlsDisabled}
-                >
-                  {streamStarting ? (
-                    <span className="spinner"></span>
-                  ) : (
-                    <Play size={16} fill="currentColor" />
-                  )}
-                  <span>{streamStarting ? 'Cancel' : 'Start Streaming'}</span>
-                </button>
-              </div>
+            <div className="cover">
+              <Empty
+                title={overlayTitle}
+                action={
+                  <button
+                    className={`btn ${streamStarting ? '' : 'primary'}`}
+                    onClick={handleToggleStream}
+                    disabled={!streamStarting && controlsDisabled}
+                  >
+                    {streamStarting ? <Loader2 size={15} className="spin" /> : <Play size={14} fill="currentColor" />}
+                    {streamStarting ? 'Cancel' : 'Start'}
+                  </button>
+                }
+              >
+                {overlayText}
+                {streamError && <span className="bad" role="alert"><br />{streamError}</span>}
+              </Empty>
             </div>
           )}
 
-          {streaming && !rtc.videoActive && (
-            <div className="video-connecting">
-              <span className="spinner"></span>
-              <span>Connecting video…</span>
-            </div>
-          )}
-
-          {notice && <div className="stream-notice">{notice}</div>}
+          {notice ? <div className="tag" role="status">{notice}</div>
+            : streaming && !rtc.videoActive && <div className="tag"><Loader2 size={14} className="spin" /> Connecting video…</div>}
         </div>
       </div>
 
-      {/* Control Toolbar */}
-      <div className="controls-sidebar">
-        {/* Session Group */}
-        <div className="control-group">
-          <span className="group-title">Session</span>
-          <button
-            className={`btn ${streaming || streamStarting ? 'danger' : 'primary'} control-action-btn`}
-            onClick={handleToggleStream}
-            disabled={!streaming && !streamStarting && controlsDisabled}
-          >
-            {streaming || streamStarting ? <Square size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
-            <span>{streaming ? 'Stop Stream' : (streamStarting ? 'Cancel Start' : 'Start Stream')}</span>
+      <aside className="controls" aria-label="Phone controls">
+        {(streaming || streamStarting) && (
+          <button className="btn danger" onClick={handleToggleStream}>
+            <Square size={13} fill="currentColor" /> {streaming ? 'Stop' : 'Cancel'}
           </button>
-        </div>
+        )}
 
-        {/* Navigation Group */}
-        <div className="control-group">
-          <span className="group-title">Navigation</span>
-          <div className="nav-button-row">
-            <button className="btn" title="Back" disabled={controlsDisabled} onClick={() => handleKeyPress('back')}>
-              <ArrowLeft size={16} />
-              <span>Back</span>
-            </button>
-            <button className="btn" title="Home" disabled={controlsDisabled} onClick={() => handleKeyPress('home')}>
-              <Home size={16} />
-              <span>Home</span>
-            </button>
-            <button className="btn" title="Recents" disabled={controlsDisabled} onClick={() => handleKeyPress('recents')}>
-              <Layers size={16} />
-              <span>Recents</span>
-            </button>
+        <section>
+          <h2>Buttons</h2>
+          <div className="grid3">
+            {key(ArrowLeft, 'Back', () => handleKeyPress('back'), { cls: 'tall' })}
+            {key(Home, 'Home', () => handleKeyPress('home'), { cls: 'tall' })}
+            {key(Layers, 'Recents', () => handleKeyPress('recents'), { cls: 'tall' })}
+            {key(Volume1, 'Volume −', () => handleKeyPress('volume_down'), { cls: 'tall', title: 'Volume down' })}
+            {key(Volume2, 'Volume +', () => handleKeyPress('volume_up'), { cls: 'tall', title: 'Volume up' })}
+            {key(Power, 'Power', () => handleKeyPress('lock'), { cls: 'tall', title: 'Lock or wake the screen' })}
           </div>
-        </div>
+        </section>
 
-        {/* Accessibility & D-Pad Navigation */}
-        <div className="control-group">
-          <span className="group-title">Accessibility & D-Pad Swiping</span>
-          <div className="dpad-card">
-            <div className="dpad-row">
-              <button
-                className="btn dpad-btn"
-                title="Swipe Up / Scroll Down (Arrow Up)"
-                disabled={controlsDisabled}
-                onClick={() => handleSwipe('up')}
-              >
-                <ChevronUp size={22} />
-              </button>
-            </div>
-            <div className="dpad-row dpad-middle">
-              <button
-                className="btn dpad-btn"
-                title="Swipe Left (Arrow Left)"
-                disabled={controlsDisabled}
-                onClick={() => handleSwipe('left')}
-              >
-                <ChevronLeft size={22} />
-              </button>
-              <button
-                className="btn dpad-btn dpad-center"
-                title="Center Tap (Tap screen center)"
-                disabled={controlsDisabled}
-                onClick={handleCenterTap}
-              >
-                <CircleDot size={20} />
-              </button>
-              <button
-                className="btn dpad-btn"
-                title="Swipe Right (Arrow Right)"
-                disabled={controlsDisabled}
-                onClick={() => handleSwipe('right')}
-              >
-                <ChevronRight size={22} />
-              </button>
-            </div>
-            <div className="dpad-row">
-              <button
-                className="btn dpad-btn"
-                title="Swipe Down / Scroll Up (Arrow Down)"
-                disabled={controlsDisabled}
-                onClick={() => handleSwipe('down')}
-              >
-                <ChevronDown size={22} />
-              </button>
-            </div>
+        <section>
+          <h2>Swipe</h2>
+          <div className="grid3">
+            {key(ChevronUp, '', () => handleSwipe('up'), { title: 'Swipe up (arrow key)', cls: 'mid' })}
+            <span />
+            {key(ChevronLeft, '', () => handleSwipe('left'), { title: 'Swipe left (arrow key)' })}
+            {key(CircleDot, '', handleCenterTap, { title: 'Tap the middle of the screen' })}
+            {key(ChevronRight, '', () => handleSwipe('right'), { title: 'Swipe right (arrow key)' })}
+            {key(ChevronDown, '', () => handleSwipe('down'), { title: 'Swipe down (arrow key)', cls: 'mid' })}
           </div>
-        </div>
+        </section>
 
-        {/* Hardware & Input Group */}
-        <div className="control-group">
-          <span className="group-title">Hardware & Input</span>
-          <div className="action-button-grid">
-            <button className="btn" disabled={controlsDisabled} onClick={() => setShowTypeModal(true)} title="Type text into phone">
-              <Type size={16} />
-              <span>Type Text</span>
-            </button>
-            <button className="btn" disabled={controlsDisabled} onClick={() => handleKeyPress('lock')} title="Lock / Power screen">
-              <Power size={16} />
-              <span>Lock / Power</span>
-            </button>
-            <button className="btn" disabled={controlsDisabled} onClick={() => handleKeyPress('volume_up')} title="Raise volume">
-              <Volume2 size={16} />
-              <span>Vol +</span>
-            </button>
-            <button className="btn" disabled={controlsDisabled} onClick={() => handleKeyPress('volume_down')} title="Lower volume">
-              <Volume1 size={16} />
-              <span>Vol -</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Utilities Group */}
-        <div className="control-group">
-          <span className="group-title">Utilities</span>
-          <div className="action-button-grid">
-            <button className="btn" onClick={handleScreenshot} disabled={takingScreenshot || controlsDisabled} title="Screenshot">
-              <Camera size={16} />
-              <span>{takingScreenshot ? 'Capturing...' : 'Screenshot'}</span>
-            </button>
-            <button className="btn" disabled={controlsDisabled} onClick={handleRingPhone} title="Ring phone">
-              <Bell size={16} />
-              <span>Ring</span>
-            </button>
-            <div style={{ position: 'relative' }}>
-              <button className="btn" disabled={controlsDisabled} onClick={() => setShowFlashMenu(!showFlashMenu)} style={{ width: '100%' }} title="Flash blink">
-                <Zap size={16} />
-                <span>Flash</span>
-              </button>
-              {showFlashMenu && !controlsDisabled && (
-                <div style={{
-                  position: 'absolute',
-                  bottom: '100%',
-                  left: 0,
-                  right: 0,
-                  background: 'var(--bg2)',
-                  border: '1px solid var(--border)',
-                  borderRadius: '8px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '4px',
-                  padding: '4px',
-                  zIndex: 20
-                }}>
-                  {[2, 3, 4].map((count) => (
-                    <button key={count} className="btn" onClick={() => handleFlash(count)} style={{ padding: '4px 8px', fontSize: '11px' }}>
-                      {count}× Blink
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Type Text Modal */}
-      {showTypeModal && (
-        <div className="modal-backdrop" onClick={() => setShowTypeModal(false)}>
-          <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
-            <h3>Send Text to Phone</h3>
-            <p className="modal-desc">Type below to insert text into the focused field on screen.</p>
-            <form onSubmit={handleSendText}>
+        <section>
+          <h2>Type on the phone</h2>
+          <form className="typing" onSubmit={handleSendText}>
+            <div>
               <input
-                type="text"
                 className="input"
-                autoFocus
-                placeholder="Message, search query, or URL..."
+                type="text"
+                aria-label="Text to type on the phone"
+                placeholder="Tap a field there first"
                 value={typeText}
                 onChange={(e) => setTypeText(e.target.value)}
+                disabled={controlsDisabled}
               />
-              <div className="checkbox-options-container">
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    id="pressSubmit"
-                    checked={pressSubmit}
-                    onChange={(e) => setPressSubmit(e.target.checked)}
-                  />
-                  <span>Press Enter / Submit after typing</span>
-                </label>
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    id="usePaste"
-                    checked={usePaste}
-                    onChange={(e) => setUsePaste(e.target.checked)}
-                  />
-                  <span>Use Paste mode (bypasses input filters)</span>
-                </label>
-              </div>
-              <div className="modal-actions">
-                <button type="button" className="btn" onClick={() => setShowTypeModal(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn primary">
-                  Send to Phone
-                </button>
-              </div>
-            </form>
+              <button className="btn icon" title="Send" aria-label="Send" disabled={controlsDisabled || !typeText}><SendHorizontal size={16} /></button>
+            </div>
+            <label className="check"><input type="checkbox" checked={pressSubmit} onChange={(e) => setPressSubmit(e.target.checked)} /> Press Enter after</label>
+            <label className="check"><input type="checkbox" checked={usePaste} onChange={(e) => setUsePaste(e.target.checked)} /> Paste instead of typing</label>
+          </form>
+        </section>
+
+        <section>
+          <h2>Tools</h2>
+          <div className="grid2">
+            {key(takingScreenshot ? Loader2 : Camera, takingScreenshot ? 'Saving…' : 'Screenshot', handleScreenshot, { cls: 'left', disabled: takingScreenshot })}
+            {key(Bell, 'Ring', handleRingPhone, { cls: 'left' })}
           </div>
-        </div>
-      )}
-
-      <style>{`
-        .mirror-view-container {
-          flex: 1;
-          display: flex;
-          background: #000;
-          overflow: hidden;
-        }
-        .phone-display-area {
-          flex: 1;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          padding: 18px;
-        }
-        .phone-chassis {
-          background: #0a0a0a;
-          border-radius: 36px;
-          box-shadow: 0 0 0 2px #222, 0 0 0 5px #1b1a17, 0 30px 90px rgba(0, 0, 0, 0.9);
-          /* aspect-ratio follows the incoming frames (set inline) */
-          transition: width 0.25s ease, height 0.25s ease;
-          position: relative;
-          overflow: hidden;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-        /* Portrait: as tall as the window allows. */
-        .phone-chassis.portrait {
-          height: min(calc(100vh - 54px - 36px), 840px);
-          width: auto;
-          max-width: 100%;
-        }
-        /* Landscape (rotated video, game, …): as wide as the area allows,
-           without getting taller than the window. */
-        .phone-chassis.landscape {
-          width: min(100%, calc((100vh - 54px - 36px) * var(--ar)));
-          height: auto;
-          border-radius: 28px;
-        }
-        .phone-canvas {
-          width: 100%;
-          height: 100%;
-          object-fit: contain;
-        }
-        .video-connecting {
-          position: absolute;
-          left: 50%;
-          top: 50%;
-          transform: translate(-50%, -50%);
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          padding: 10px 16px;
-          border-radius: 12px;
-          background: rgba(0, 0, 0, 0.6);
-          color: #d6d3cd;
-          font-size: 13px;
-          pointer-events: none;
-          z-index: 5;
-        }
-        .phone-video {
-          position: absolute;
-          inset: 0;
-          width: 100%;
-          height: 100%;
-          object-fit: contain;
-          pointer-events: none; /* taps go through to the canvas */
-          background: transparent;
-        }
-        .phone-canvas.active-stream {
-          cursor: crosshair;
-          touch-action: none;
-          pointer-events: auto;
-        }
-        .phone-canvas.inert-stream {
-          cursor: not-allowed;
-          pointer-events: none;
-        }
-        .stream-overlay {
-          position: absolute;
-          inset: 0;
-          background: rgba(14, 13, 11, 0.88);
-          backdrop-filter: blur(12px);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          padding: 24px;
-          text-align: center;
-          z-index: 10;
-        }
-        .overlay-content h3 {
-          font-size: 18px;
-          color: #fff;
-          margin-bottom: 8px;
-        }
-        .overlay-content p {
-          font-size: 13px;
-          color: var(--muted);
-          max-width: 260px;
-          margin-bottom: 20px;
-          line-height: 1.5;
-        }
-        .stream-btn {
-          width: 100%;
-          padding: 10px;
-          font-size: 13.5px;
-        }
-        .overlay-content p.stream-error {
-          color: #fca5a5;
-          margin-top: -10px;
-        }
-        .stream-notice {
-          position: absolute;
-          left: 50%;
-          bottom: 18px;
-          transform: translateX(-50%);
-          z-index: 11;
-          background: rgba(0, 0, 0, 0.8);
-          border: 1px solid var(--border);
-          border-radius: 10px;
-          padding: 8px 14px;
-          font-size: 12.5px;
-          color: #fff;
-          white-space: nowrap;
-        }
-        .controls-sidebar {
-          width: 330px;
-          background: var(--bg2);
-          border-left: 1px solid var(--border);
-          padding: 18px;
-          display: flex;
-          flex-direction: column;
-          gap: 18px;
-          overflow-y: auto;
-        }
-        .control-group {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-        .group-title {
-          font-size: 11px;
-          font-weight: 600;
-          text-transform: uppercase;
-          letter-spacing: 0.5px;
-          color: var(--muted);
-        }
-        .control-action-btn {
-          width: 100%;
-          padding: 10px;
-        }
-        .nav-button-row {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: 8px;
-        }
-        .action-button-grid {
-          display: grid;
-          grid-template-columns: repeat(2, 1fr);
-          gap: 8px;
-        }
-        
-        /* D-Pad Styling */
-        .dpad-card {
-          background: var(--bg3);
-          border: 1px solid var(--border);
-          border-radius: 14px;
-          padding: 12px 10px;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 6px;
-        }
-        .dpad-row {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 6px;
-        }
-        .dpad-middle {
-          width: 100%;
-          justify-content: center;
-        }
-        .dpad-btn {
-          width: 44px;
-          height: 40px;
-          padding: 0;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          background: var(--bg2);
-          border: 1px solid var(--border);
-          border-radius: 8px;
-          color: var(--text);
-          transition: all 0.15s ease;
-        }
-        .dpad-btn:hover {
-          background: var(--accent-glow);
-          border-color: var(--accent);
-          color: var(--accent2);
-          transform: scale(1.05);
-        }
-        .dpad-btn:active {
-          transform: scale(0.94);
-        }
-        .dpad-center {
-          background: var(--accent-glow);
-          border-color: rgba(255, 106, 31, 0.4);
-          color: var(--accent2);
-        }
-        .dpad-center:hover {
-          background: var(--accent);
-          color: var(--on-accent);
-        }
-
-        .empty-mirror-view {
-          flex: 1;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          padding: 40px;
-          text-align: center;
-          gap: 12px;
-        }
-        .modal-backdrop {
-          position: fixed;
-          inset: 0;
-          background: rgba(0, 0, 0, 0.65);
-          backdrop-filter: blur(4px);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          z-index: 100;
-        }
-        .modal-dialog {
-          background: var(--bg2);
-          border: 1px solid var(--border);
-          border-radius: 16px;
-          width: 100%;
-          max-width: 440px;
-          padding: 24px;
-          box-shadow: var(--shadow);
-        }
-        .modal-dialog h3 {
-          font-size: 16px;
-          color: #fff;
-          margin-bottom: 6px;
-        }
-        .modal-desc {
-          font-size: 12.5px;
-          color: var(--muted);
-          margin-bottom: 16px;
-        }
-        .checkbox-options-container {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-          margin: 14px 0 18px 0;
-        }
-        .checkbox-row {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          font-size: 12.5px;
-          color: var(--text);
-          cursor: pointer;
-        }
-        .checkbox-row input[type="checkbox"] {
-          accent-color: var(--accent);
-          width: 15px;
-          height: 15px;
-        }
-        .modal-actions {
-          display: flex;
-          justify-content: flex-end;
-          gap: 10px;
-        }
-        .spinner {
-          width: 14px;
-          height: 14px;
-          border: 2px solid rgba(255, 255, 255, 0.3);
-          border-top-color: #fff;
-          border-radius: 50%;
-          animation: spin 0.8s linear infinite;
-        }
-        .btn.primary .spinner {
-          border-color: rgba(23, 8, 0, 0.3);
-          border-top-color: var(--on-accent);
-        }
-      `}</style>
+          <div className="seg">
+            <span><Zap size={17} /> Flash</span>
+            {[2, 3, 4].map((n) => (
+              <button key={n} className="btn" disabled={controlsDisabled} aria-label={`Flash ${n} times`} onClick={() => handleFlash(n)}>{n}×</button>
+            ))}
+          </div>
+        </section>
+      </aside>
     </div>
   );
 }

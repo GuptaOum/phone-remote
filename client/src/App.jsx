@@ -1,8 +1,11 @@
 import React from 'react';
 import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { useDevice } from './context/DeviceContext';
-import { Header } from './components/Header';
+import { Sidebar } from './components/Sidebar';
+import { Toaster } from './components/ui';
+import './App.css';
 
 import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
@@ -16,11 +19,7 @@ function ProtectedLayout() {
   const { isAuthenticated, loading } = useAuth();
 
   if (loading) {
-    return (
-      <div style={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center' }}>
-        <span className="spinner" style={{ width: '28px', height: '28px' }}></span>
-      </div>
-    );
+    return <div style={{ display: 'grid', height: '100dvh', placeItems: 'center' }}><Loader2 size={24} className="spin" /></div>;
   }
 
   if (!isAuthenticated) {
@@ -28,11 +27,12 @@ function ProtectedLayout() {
   }
 
   return (
-    <div className="app-shell" style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', overflow: 'hidden' }}>
-      <Header />
-      <main style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}>
+    <div className="app">
+      <Sidebar />
+      <main className="main">
         <Outlet />
       </main>
+      <Toaster />
     </div>
   );
 }

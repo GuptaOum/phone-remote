@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useDevice } from '../context/DeviceContext';
 import { useRtcStream } from '../hooks/useRtcStream';
-import { Camera, Play, Square, AlertCircle } from 'lucide-react';
+import { NoPhone } from '../components/NoPhone';
+import { Empty } from '../components/ui';
+import { Camera, Square, Loader2 } from 'lucide-react';
 
 // sessionStorage: { deviceId, front } of the camera this tab has open, so a
 // refresh re-attaches to it instead of leaving it running unseen.
@@ -255,254 +257,56 @@ export default function CameraPage() {
     sendRaw({ type: 'camera_stop' });
   };
 
-  if (!selectedDeviceId) {
-    return (
-      <div className="empty-camera-view">
-        <AlertCircle size={36} color="var(--amber)" />
-        <h2>No Device Selected</h2>
-        <p>Please return to the Devices tab and select an Android phone.</p>
-        <style>{`
-          .empty-camera-view {
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 12px;
-            color: var(--muted);
-          }
-        `}</style>
-      </div>
-    );
-  }
+  if (!selectedDeviceId) return <NoPhone />;
 
   const canControl = phoneOnline && wsStatus === 'connected';
   const waitingToResume = !live && !starting && !!readIntent(selectedDeviceId);
+  const running = live || starting || waitingToResume;
+  const choose = (front, label) => (
+    <button
+      className={`btn ${running || !front ? '' : 'primary'}`}
+      onClick={() => startCamera(front)}
+      disabled={!canControl || starting || (live && isFront === front)}
+    >
+      {label}
+    </button>
+  );
 
   return (
-    <div className="camera-main">
-      <div className="cam-badge">
-        <div className={`cam-dot ${live ? 'live' : 'off'}`} />
-        <span className="cam-label">
-          {live ? 'Live' : starting ? 'Starting…' : waitingToResume ? 'Reconnecting…' : 'Camera off'}
-        </span>
-      </div>
-
-      {errorMessage && (
-        <div className="alert-banner" onClick={() => setErrorMessage('')}>
-          <AlertCircle size={15} />
-          <span>{errorMessage}</span>
+    <div className="camera">
+      <div className="stage" style={{ display: live ? undefined : 'none' }}>
+        <div className="screen" style={{ '--ar': frameSize.w / frameSize.h }}>
+          <canvas ref={canvasRef} style={{ visibility: rtc.videoActive ? 'hidden' : 'visible' }} />
+          <video ref={videoRef} autoPlay playsInline muted style={{ visibility: rtc.videoActive ? 'visible' : 'hidden' }} />
+          {!rtc.videoActive && <div className="tag"><Loader2 size={14} className="spin" /> Connecting video…</div>}
         </div>
-      )}
-
-      <div
-        className="cam-stage"
-        style={{
-          display: live ? 'block' : 'none',
-          aspectRatio: `${frameSize.w} / ${frameSize.h}`,
-          '--ar': frameSize.w / frameSize.h,
-        }}
-      >
-        <canvas
-          ref={canvasRef}
-          className="cam-media"
-          style={{ visibility: rtc.videoActive ? 'hidden' : 'visible' }}
-        />
-        <video
-          ref={videoRef}
-          className="cam-media"
-          autoPlay
-          playsInline
-          muted
-          style={{ visibility: rtc.videoActive ? 'visible' : 'hidden' }}
-        />
-        {!rtc.videoActive && <div className="cam-connecting">Connecting video…</div>}
       </div>
 
       {!live && (
-        <div className="cam-placeholder">
-          <div className="cam-icon">
-            <Camera size={30} />
-          </div>
-          <div>
-            {starting
-              ? 'Starting camera…'
-              : waitingToResume
-                ? 'Waiting for the phone — the camera will resume automatically.'
-                : 'Camera ready — select front or back.'}
-            <br />
-            <small>Works even when phone screen is off.</small>
-          </div>
-        </div>
+        <Empty
+          icon={Camera}
+          action={!running && <div className="dock">{choose(true, 'Front camera')}{choose(false, 'Back camera')}</div>}
+          title={starting ? 'Starting the camera…' : waitingToResume ? 'Waiting for the phone' : canControl ? 'Camera is off' : 'The phone is offline'}
+        >
+          {waitingToResume ? 'The camera comes back by itself.'
+            : canControl || starting ? 'It works even when the phone’s screen is off.'
+            : 'Open the app on the phone to connect it.'}
+        </Empty>
       )}
 
-      <div className="cam-controls">
-        <button
-          className="btn primary"
-          onClick={() => startCamera(true)}
-          disabled={!canControl || starting || (live && isFront)}
-        >
-          <Play size={14} fill="currentColor" />
-          <span>Front</span>
-        </button>
-        <button
-          className="btn primary"
-          onClick={() => startCamera(false)}
-          disabled={!canControl || starting || (live && !isFront)}
-        >
-          <Play size={14} fill="currentColor" />
-          <span>Back</span>
-        </button>
-        <button
-          className="btn danger"
-          onClick={handleStopCamera}
-          disabled={!live && !starting && !waitingToResume}
-        >
-          <Square size={14} fill="currentColor" />
-          <span>Stop</span>
-        </button>
-      </div>
+      {errorMessage && (
+        <p className="bad" role="alert" style={{ textAlign: 'center', padding: '0 24px 16px' }}>
+          {errorMessage} <button className="link" onClick={() => setErrorMessage('')}>Dismiss</button>
+        </p>
+      )}
 
-      <style>{`
-        .camera-main {
-          flex: 1;
-          display: flex;
-          flex-direction: column;
-          justify-content: center;
-          align-items: center;
-          gap: 18px;
-          background: radial-gradient(ellipse at center, #12110f 0%, #0e0d0b 100%);
-          position: relative;
-          overflow: hidden;
-          padding: 20px;
-        }
-
-        .cam-badge {
-          position: absolute;
-          top: 14px;
-          left: 14px;
-          z-index: 10;
-          background: rgba(0, 0, 0, 0.65);
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          border-radius: 20px;
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          padding: 5px 12px;
-          backdrop-filter: blur(10px);
-          -webkit-backdrop-filter: blur(10px);
-          box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
-        }
-
-        .cam-dot {
-          width: 7px;
-          height: 7px;
-          border-radius: 50%;
-          transition: background 0.3s, box-shadow 0.3s;
-        }
-        .cam-dot.live {
-          background: var(--green);
-          box-shadow: 0 0 6px #22c55e88;
-          animation: pulse 1.5s ease-in-out infinite;
-        }
-        .cam-dot.off {
-          background: var(--red);
-        }
-
-        .cam-label {
-          color: #a8a29a;
-          font-size: 11px;
-          font-weight: 500;
-          letter-spacing: 0.3px;
-        }
-
-        /* Fixed-size stage: sized from the picture's shape, as big as the
-           window allows, before any frame arrives. */
-        .cam-stage {
-          position: relative;
-          height: min(calc(95vh - 140px), calc(90vw / var(--ar)));
-          max-width: 90vw;
-          border-radius: 16px;
-          overflow: hidden;
-          background: #000;
-          box-shadow: 0 8px 48px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.05);
-        }
-        .cam-connecting {
-          position: absolute;
-          inset: 0;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          color: #a8a29a;
-          font-size: 13px;
-        }
-        .cam-media {
-          position: absolute;
-          inset: 0;
-          width: 100%;
-          height: 100%;
-          object-fit: contain;
-        }
-
-        .cam-placeholder {
-          color: var(--muted);
-          font-size: 13.5px;
-          line-height: 1.9;
-          text-align: center;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 10px;
-        }
-
-        .cam-placeholder .cam-icon {
-          width: 56px;
-          height: 56px;
-          border-radius: 18px;
-          background: var(--bg3);
-          border: 1px solid var(--border);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          color: var(--accent);
-          margin-bottom: 4px;
-        }
-
-        .cam-placeholder small {
-          color: var(--muted);
-          font-size: 12px;
-        }
-
-        .cam-controls {
-          display: flex;
-          flex-wrap: wrap;
-          justify-content: center;
-          gap: 8px;
-          background: rgba(255, 255, 255, 0.02);
-          border: 1px solid var(--border);
-          border-radius: 12px;
-          padding: 6px 8px;
-          z-index: 10;
-        }
-
-        .alert-banner {
-          position: absolute;
-          top: 14px;
-          right: 14px;
-          z-index: 100;
-          background: #ef44441a;
-          border: 1px solid #ef444455;
-          color: #fca5a5;
-          border-radius: 10px;
-          padding: 8px 14px;
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          font-size: 12.5px;
-          cursor: pointer;
-          backdrop-filter: blur(8px);
-        }
-      `}</style>
+      {running && (
+        <div className="dock">
+          {choose(true, 'Front camera')}
+          {choose(false, 'Back camera')}
+          <button className="btn danger" onClick={handleStopCamera}><Square size={13} fill="currentColor" /> Stop</button>
+        </div>
+      )}
     </div>
   );
 }

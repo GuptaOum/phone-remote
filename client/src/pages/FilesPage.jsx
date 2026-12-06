@@ -5,33 +5,22 @@ import { uploadSealed } from '../e2e/upload';
 import { useVault } from '../e2e/useVault';
 import { isLockedName, plainSize } from '../e2e/vault';
 import { VaultPanel } from '../components/VaultPanel';
+import { NoPhone } from '../components/NoPhone';
+import { Empty, formatBytes, toast } from '../components/ui';
 import {
-  Smartphone,
-  UploadCloud,
-  HardDrive,
-  Folder,
-  File,
-  Download,
-  Trash2,
-  ArrowUp,
-  RefreshCw,
-  Search,
-  CheckCircle2,
-  XCircle,
-  AlertCircle,
-  FolderPlus,
-  ArrowRight,
-  FileText,
-  Image as ImageIcon,
-  Music,
-  Video,
-  FileArchive,
-  ArrowUpDown,
-  Send,
-  Lock,
+  Smartphone, Upload, Folder, Download, Trash2, ArrowUp, ArrowDown, ChevronRight, RefreshCw, Search, FileText,
+  Image as ImageIcon, Music, Video, FileArchive, Lock, Loader2,
 } from 'lucide-react';
 
 const PHONE_ROOT = '/storage/emulated/0';
+const SHORTCUTS = [
+  ['Download', `${PHONE_ROOT}/Download`],
+  ['Camera', `${PHONE_ROOT}/DCIM/Camera`],
+  ['Pictures', `${PHONE_ROOT}/Pictures`],
+  ['Documents', `${PHONE_ROOT}/Documents`],
+];
+
+const shortPath = (path) => path.replace(PHONE_ROOT, '').replace(/^\//, '') || 'the phone';
 
 function confinePhonePath(path) {
   let raw = (path || PHONE_ROOT).replace(/\\/g, '/').replace(/\/+/g, '/').trim();
@@ -55,37 +44,32 @@ function joinPhonePath(base, name) {
   return safeBase + '/' + safeName;
 }
 
-function formatBytes(bytes) {
-  if (bytes === null || bytes === undefined) return '';
-  if (bytes === 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
-}
-
 function formatDate(ts) {
   if (!ts) return '';
   const d = new Date(ts);
-  return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const now = new Date();
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return `Today, ${time}`;
+  const year = d.getFullYear() === now.getFullYear() ? undefined : 'numeric';
+  return `${d.toLocaleDateString([], { day: 'numeric', month: 'short', year })}, ${time}`;
 }
 
 function getFileIcon(name, isDir) {
-  if (isDir) return <Folder size={18} className="icon-dir" />;
+  if (isDir) return <Folder size={18} />;
   const ext = (name.split('.').pop() || '').toLowerCase();
   if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) {
-    return <ImageIcon size={18} className="icon-img" />;
+    return <ImageIcon size={18} />;
   }
   if (['mp4', 'mkv', 'avi', 'mov', 'webm', '3gp'].includes(ext)) {
-    return <Video size={18} className="icon-video" />;
+    return <Video size={18} />;
   }
   if (['mp3', 'wav', 'aac', 'flac', 'ogg', 'm4a'].includes(ext)) {
-    return <Music size={18} className="icon-audio" />;
+    return <Music size={18} />;
   }
   if (['zip', 'rar', '7z', 'tar', 'gz', 'apk'].includes(ext)) {
-    return <FileArchive size={18} className="icon-archive" />;
+    return <FileArchive size={18} />;
   }
-  return <FileText size={18} className="icon-file" />;
+  return <FileText size={18} />;
 }
 
 function saveBlob(blob, name) {
@@ -103,42 +87,39 @@ export default function FilesPage() {
   const { token, api } = useAuth();
   const { selectedDeviceId, phoneOnline, sendRaw, addListener, e2e } = useDevice();
 
-  // Primary navigation: two segregated main sections
-  // 'phone-explorer' = Phone Storage Explorer
-  // 'transfer-hub' = PC-to-Phone Transfer & Upload Hub
-  // 'pc-cloud' = PC/Server Cloud Storage
-  const [activeTab, setActiveTab] = useState(() => sessionStorage.getItem('pr_files_tab') || 'phone-explorer');
+  // 'phone' = the phone's files, 'storage' = encrypted files kept on the server
+  const [activeTab, setActiveTab] = useState(() =>
+    ['storage', 'pc-cloud'].includes(sessionStorage.getItem('pr_files_tab')) ? 'storage' : 'phone');
+  const [search, setSearch] = useState('');
+  const [dragging, setDragging] = useState(false);
 
-  // Phone Explorer State
+  // The phone
   const [phonePath, setPhonePath] = useState(() => confinePhonePath(sessionStorage.getItem('pr_phone_path')));
   const [phoneFiles, setPhoneFiles] = useState([]);
   const [loadingPhone, setLoadingPhone] = useState(false);
-  const [phoneSearch, setPhoneSearch] = useState('');
-  const [phoneSort, setPhoneSort] = useState({ by: 'name', dir: 1 });
   const [downloadProgress, setDownloadProgress] = useState(null); // { id, name, percent }
 
-  // PC-to-Phone Transfer Hub State
-  const [targetPhoneDir, setTargetPhoneDir] = useState('/storage/emulated/0/Download');
-  const [customDirInput, setCustomDirInput] = useState('');
-  const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [transfers, setTransfers] = useState([]); // Array of { id, name, size, dest, progress, status, error, timestamp }
   const fileInputRef = useRef(null);
 
-  // PC Cloud Storage State
+  // Server storage
   const [pcPath, setPcPath] = useState('');
   const [pcFiles, setPcFiles] = useState([]);
   const [loadingPc, setLoadingPc] = useState(false);
   const [pcUploading, setPcUploading] = useState(false);
   const [quota, setQuota] = useState(null); // { used, quota } in bytes
   const [pcBusy, setPcBusy] = useState(''); // path being downloaded or encrypted
-  const storage = useVault(activeTab === 'pc-cloud');
+  const storage = useVault(activeTab === 'storage');
   const vault = storage.vault;
 
   const activeDownloadsRef = useRef(new Map());
+  const phonePathRef = useRef(phonePath);
+  phonePathRef.current = phonePath;
 
   // Save active tab
   const handleTabChange = (tab) => {
     setActiveTab(tab);
+    setSearch('');
     sessionStorage.setItem('pr_files_tab', tab);
   };
 
@@ -152,26 +133,20 @@ export default function FilesPage() {
     sendRaw({ type: 'pf_list', path: safe, id });
   }, [selectedDeviceId, phoneOnline, sendRaw]);
 
-  // Request phone files when tab becomes phone-explorer or path changes
+  // Request phone files when tab becomes the phone's or path changes
   useEffect(() => {
-    if (activeTab === 'phone-explorer') {
+    if (activeTab === 'phone') {
       requestPhoneFiles(phonePath);
     }
   }, [activeTab, phonePath, requestPhoneFiles]);
 
   const handlePhoneNavigate = (newPath) => {
     const safe = confinePhonePath(newPath);
+    if (safe !== phonePath) setPhoneFiles([]);
+    setSearch('');
     setPhonePath(safe);
     sessionStorage.setItem('pr_phone_path', safe);
     requestPhoneFiles(safe);
-  };
-
-  const handlePhoneGoUp = () => {
-    if (phonePath === PHONE_ROOT) return;
-    const parts = phonePath.split('/').filter(Boolean);
-    parts.pop();
-    const upPath = '/' + parts.join('/');
-    handlePhoneNavigate(upPath);
   };
 
   const handlePhoneDownload = (entry) => {
@@ -182,7 +157,7 @@ export default function FilesPage() {
   };
 
   const handlePhoneDelete = (entry) => {
-    if (!window.confirm(`Delete "${entry.name}" from phone storage?`)) return;
+    if (!window.confirm(`Delete "${entry.name}" from the phone?`)) return;
     const id = Math.random().toString(36).slice(2);
     sendRaw({ type: 'pf_delete', path: entry.path, id });
   };
@@ -192,7 +167,7 @@ export default function FilesPage() {
     return addListener((msg) => {
       switch (msg.type) {
         case 'phone_connected':
-          if (activeTab === 'phone-explorer') {
+          if (activeTab === 'phone') {
             requestPhoneFiles(phonePath);
           }
           break;
@@ -233,7 +208,7 @@ export default function FilesPage() {
                 if (dl.parts[i]) continue;
                 activeDownloadsRef.current.delete(msg.id);
                 setDownloadProgress(null);
-                alert(`Part of "${dl.name}" was lost on the way. Download it again.`);
+                toast(`Part of "${dl.name}" was lost on the way. Download it again.`);
                 return;
               }
               const totalLen = dl.parts.reduce((sum, p) => sum + (p ? p.length : 0), 0);
@@ -262,7 +237,7 @@ export default function FilesPage() {
             activeDownloadsRef.current.delete(msg.id);
             setDownloadProgress(null);
           }
-          alert(`Phone file error: ${msg.error || 'Operation failed'}`);
+          toast(`The phone says: ${msg.error || 'Operation failed'}`);
           break;
 
         default:
@@ -280,7 +255,7 @@ export default function FilesPage() {
     };
   }, [sendRaw]);
 
-  // ── PC-to-Phone File Upload & Transfer Hub ────────────────────────────────
+  // ── Sending files to the phone ────────────────────────────────────────────
 
   const uploadFileToPhone = async (file, destDirectory) => {
     const destPath = joinPhonePath(destDirectory, file.name);
@@ -339,10 +314,8 @@ export default function FilesPage() {
         prev.map((t) => (t.id === transferId ? { ...t, progress: 100, status: 'completed' } : t))
       );
 
-      // If uploading to current explorer directory, refresh it
-      if (phonePath === destDirectory) {
-        requestPhoneFiles(phonePath);
-      }
+      // Still looking at that folder? Show the new file.
+      if (phonePathRef.current === destDirectory) requestPhoneFiles(destDirectory);
     } catch (err) {
       setTransfers((prev) =>
         prev.map((t) =>
@@ -352,40 +325,17 @@ export default function FilesPage() {
     }
   };
 
-  const handleFilesSelected = (files) => {
-    if (!files || files.length === 0) return;
-    const dest = customDirInput.trim() || targetPhoneDir;
-    for (let i = 0; i < files.length; i++) {
-      uploadFileToPhone(files[i], dest);
-    }
-  };
-
-  const handleDrop = (e) => {
-    e.preventDefault();
-    setIsDraggingOver(false);
-    if (!phoneOnline) {
-      alert('Phone must be online to upload files.');
-      return;
-    }
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      handleFilesSelected(e.dataTransfer.files);
-    }
-  };
-
-  const handleDragOver = (e) => {
-    e.preventDefault();
-    setIsDraggingOver(true);
-  };
-
-  const handleDragLeave = () => {
-    setIsDraggingOver(false);
+  // Android keeps the top of its storage tidy: files sent from there go to Download.
+  const uploadDir = phonePath === PHONE_ROOT ? `${PHONE_ROOT}/Download` : phonePath;
+  const sendToPhone = (files) => {
+    for (const file of files) uploadFileToPhone(file, uploadDir);
   };
 
   const clearCompletedTransfers = () => {
     setTransfers((prev) => prev.filter((t) => t.status === 'uploading'));
   };
 
-  // ── PC Server Storage Operations ──────────────────────────────────────────
+  // ── Server storage ────────────────────────────────────────────────────────
 
   const fetchPcFiles = useCallback(async (path = '') => {
     setLoadingPc(true);
@@ -394,7 +344,7 @@ export default function FilesPage() {
       const data = await res.json();
       // `title` is the real name; the server only knows the encrypted one.
       setPcFiles(await Promise.all((data.entries || []).map(async (e) => {
-        if (!isLockedName(e.name)) return { ...e, title: e.name };
+        if (!isLockedName(e.name)) return { ...e, title: e.name, locked: false };
         const title = await vault?.openName(e.name).catch(() => null);
         return { ...e, locked: true, readable: !!title, title: title || 'Encrypted file', size: plainSize(e.size) };
       })));
@@ -416,7 +366,7 @@ export default function FilesPage() {
   }, [api]);
 
   useEffect(() => {
-    if (activeTab === 'pc-cloud') {
+    if (activeTab === 'storage') {
       fetchPcFiles(pcPath);
       fetchQuota();
     }
@@ -448,20 +398,17 @@ export default function FilesPage() {
     });
   };
 
-  const handlePcUpload = async (e) => {
-    const input = e.target;
-    const files = [...(input.files || [])];
+  const storeFiles = async (files) => {
     if (files.length === 0 || !vault) return;
     setPcUploading(true);
     try {
       for (const file of files) await storeEncrypted(file, file.name, pcPath);
     } catch (err) {
-      alert(`Upload error: ${err.message}`);
+      toast(`Upload error: ${err.message}`);
     } finally {
       fetchPcFiles(pcPath);
       fetchQuota();
       setPcUploading(false);
-      input.value = '';
     }
   };
 
@@ -471,7 +418,7 @@ export default function FilesPage() {
     try {
       saveBlob(await fetchPcFile(entry), entry.title);
     } catch (err) {
-      alert(`Download error: ${err.message}`);
+      toast(`Download error: ${err.message}`);
     } finally {
       setPcBusy('');
     }
@@ -494,7 +441,7 @@ export default function FilesPage() {
       const gone = await api(`/api/files?path=${encodeURIComponent(entry.path)}`, { method: 'DELETE' });
       if (!gone.ok) throw new Error('the encrypted copy is saved, but the old file could not be deleted. Delete it yourself.');
     } catch (err) {
-      alert(`Could not encrypt it: ${err.message}`);
+      toast(`Could not encrypt it: ${err.message}`);
     } finally {
       setPcBusy('');
       fetchPcFiles(pcPath);
@@ -503,1094 +450,277 @@ export default function FilesPage() {
   };
 
   const handlePcDelete = async ({ path: filePath, title }) => {
-    if (!window.confirm(`Delete "${title}" from PC storage?`)) return;
+    if (!window.confirm(`Delete "${title}" from your server storage?`)) return;
     try {
       await api(`/api/files?path=${encodeURIComponent(filePath)}`, { method: 'DELETE' });
       fetchPcFiles(pcPath);
       fetchQuota();
     } catch (err) {
-      alert(`Delete error: ${err.message}`);
+      toast(`Delete error: ${err.message}`);
     }
   };
 
-  // ── Filter and Sort Phone Files ───────────────────────────────────────────
+  // ── Dropping files anywhere on the page ───────────────────────────────────
 
-  const filteredPhoneFiles = phoneFiles
-    .filter((f) => f.name.toLowerCase().includes(phoneSearch.toLowerCase()))
-    .sort((a, b) => {
-      if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
-      if (phoneSort.by === 'size') {
-        return (a.size - b.size) * phoneSort.dir;
-      }
-      if (phoneSort.by === 'date') {
-        return (a.modified - b.modified) * phoneSort.dir;
-      }
-      return a.name.localeCompare(b.name) * phoneSort.dir;
-    });
+  const onPhone = activeTab === 'phone';
+  const canUpload = onPhone ? !!selectedDeviceId && phoneOnline : !!vault && !pcUploading;
+  const upload = onPhone ? sendToPhone : storeFiles;
+  const isFileDrag = (e) => e.dataTransfer.types.includes('Files');
 
-  if (!selectedDeviceId) {
-    return (
-      <div className="empty-files-container">
-        <AlertCircle size={38} color="var(--amber)" />
-        <h2>No Device Selected</h2>
-        <p>Please select an Android phone from the Devices dashboard to manage files.</p>
-      </div>
-    );
-  }
+  const dropHandlers = {
+    onDragOver: (e) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      setDragging(true);
+    },
+    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false); },
+    onDrop: (e) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      setDragging(false);
+      if (canUpload) upload([...e.dataTransfer.files]);
+      else toast(onPhone ? 'The phone is offline.' : 'Enter your storage password first.');
+    },
+  };
+
+  const uploadButton = (label) => (
+    <>
+      <button className="btn primary" disabled={!canUpload} onClick={() => fileInputRef.current?.click()}>
+        <Upload size={15} /> {label}
+      </button>
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          upload([...e.target.files]);
+          e.target.value = ''; // so the same file can be chosen again
+        }}
+      />
+    </>
+  );
+  const searchBox = (
+    <div className="search">
+      <Search size={14} />
+      <input className="input" type="search" aria-label="Search this folder" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
+    </div>
+  );
+  const iconButton = (Icon, title, onClick, { danger = false, disabled = false, spin = false } = {}) => (
+    <button className={`btn ghost icon ${danger ? 'danger' : ''}`} title={title} aria-label={title} onClick={onClick} disabled={disabled}>
+      <Icon size={16} className={spin ? 'spin' : ''} />
+    </button>
+  );
+
+  const needsPassword = storage.status !== 'open' && storage.status !== 'loading';
+  const storageTable = (
+    <FileTable
+      entries={pcFiles}
+      search={search}
+      empty="Nothing here yet. Drop files here to keep an encrypted copy."
+      onOpen={(e) => fetchPcFiles(e.path)}
+      onDownload={handlePcDownload}
+      actions={(e) => (
+        <>
+          {e.type !== 'dir' && !e.locked && vault && iconButton(Lock, 'Encrypt this file', () => handlePcEncrypt(e), { disabled: !!pcBusy })}
+          {e.type !== 'dir' && iconButton(
+            pcBusy === e.path ? Loader2 : Download,
+            pcBusy === e.path ? 'Working…' : 'Download',
+            () => handlePcDownload(e),
+            { disabled: !!pcBusy || (e.locked && !e.readable), spin: pcBusy === e.path },
+          )}
+          {iconButton(Trash2, 'Delete', () => handlePcDelete(e), { danger: true })}
+        </>
+      )}
+    />
+  );
+
+  const phoneSegments = phonePath.replace(PHONE_ROOT, '').split('/').filter(Boolean);
+  const pcSegments = pcPath.split('/').filter(Boolean);
+  const sending = transfers.filter((t) => t.status === 'uploading').length;
 
   return (
-    <div className="files-page-layout">
-      {/* Top Segregation Tab Bar */}
-      <div className="files-tab-header">
-        <div className="tab-buttons-wrap">
-          <button
-            className={`seg-tab-btn ${activeTab === 'phone-explorer' ? 'active' : ''}`}
-            onClick={() => handleTabChange('phone-explorer')}
-          >
-            <Smartphone size={16} />
-            <span>Phone Device Explorer</span>
-            <span className={`status-badge ${phoneOnline ? 'online' : 'offline'}`}>
-              {phoneOnline ? 'Connected' : 'Offline'}
-            </span>
-          </button>
-
-          <button
-            className={`seg-tab-btn ${activeTab === 'transfer-hub' ? 'active' : ''}`}
-            onClick={() => handleTabChange('transfer-hub')}
-          >
-            <UploadCloud size={16} />
-            <span>PC-to-Phone Transfer Hub</span>
-            {transfers.filter((t) => t.status === 'uploading').length > 0 && (
-              <span className="badge-pulse">
-                {transfers.filter((t) => t.status === 'uploading').length} active
-              </span>
-            )}
-          </button>
-
-          <button
-            className={`seg-tab-btn ${activeTab === 'pc-cloud' ? 'active' : ''}`}
-            onClick={() => handleTabChange('pc-cloud')}
-          >
-            <HardDrive size={16} />
-            <span>PC Server Storage</span>
-          </button>
-        </div>
-      </div>
-
-      {/* ── SECTION 1: Phone Device Explorer ────────────────────────────── */}
-      {activeTab === 'phone-explorer' && (
-        <div className="explorer-section">
-          {/* Toolbar */}
-          <div className="explorer-toolbar">
-            <div className="nav-controls">
-              <button
-                className="btn btn-icon"
-                onClick={handlePhoneGoUp}
-                disabled={phonePath === PHONE_ROOT || !phoneOnline}
-                title="Go Up"
-              >
-                <ArrowUp size={16} />
-              </button>
-              <button
-                className="btn btn-icon"
-                onClick={() => requestPhoneFiles(phonePath)}
-                disabled={loadingPhone || !phoneOnline}
-                title="Refresh Folder"
-              >
-                <RefreshCw size={16} className={loadingPhone ? 'spin' : ''} />
-              </button>
-            </div>
-
-            {/* Breadcrumb Path */}
-            <div className="phone-breadcrumbs">
-              <span className="root-tag" onClick={() => handlePhoneNavigate(PHONE_ROOT)}>
-                📱 /storage/emulated/0
-              </span>
-              {phonePath
-                .replace(PHONE_ROOT, '')
-                .split('/')
-                .filter(Boolean)
-                .map((seg, idx, arr) => (
-                  <React.Fragment key={idx}>
-                    <span className="path-sep">/</span>
-                    <span
-                      className="crumb-link"
-                      onClick={() =>
-                        handlePhoneNavigate(PHONE_ROOT + '/' + arr.slice(0, idx + 1).join('/'))
-                      }
-                    >
-                      {seg}
-                    </span>
-                  </React.Fragment>
-                ))}
-            </div>
-
-            {/* Search and Sort */}
-            <div className="search-sort-bar">
-              <div className="search-input-box">
-                <Search size={14} className="search-icon" />
-                <input
-                  type="text"
-                  placeholder="Filter files..."
-                  value={phoneSearch}
-                  onChange={(e) => setPhoneSearch(e.target.value)}
-                />
-              </div>
-
-              <button
-                className="btn"
-                onClick={() =>
-                  setPhoneSort((prev) => ({
-                    by: prev.by === 'name' ? 'size' : prev.by === 'size' ? 'date' : 'name',
-                    dir: prev.dir === 1 ? -1 : 1,
-                  }))
-                }
-                title="Sort Files"
-              >
-                <ArrowUpDown size={14} />
-                <span>Sort: {phoneSort.by}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Download in progress banner */}
-          {downloadProgress && (
-            <div className="download-active-banner">
-              <Download size={16} className="spin" />
-              <span>Downloading "{downloadProgress.name}" from phone... {downloadProgress.percent}%</span>
-              <div className="banner-progress-bar">
-                <div
-                  className="banner-progress-fill"
-                  style={{ width: `${downloadProgress.percent}%` }}
-                ></div>
-              </div>
-            </div>
-          )}
-
-          {/* Files List View */}
-          <div className="file-list-view">
-            {!phoneOnline ? (
-              <div className="center-empty-state">
-                <Smartphone size={40} color="var(--muted)" />
-                <h3>Phone is Offline</h3>
-                <p>Ensure the Phone Remote companion app is active and connected on your device.</p>
-              </div>
-            ) : loadingPhone && phoneFiles.length === 0 ? (
-              <div className="center-empty-state">
-                <RefreshCw size={32} className="spin" color="var(--accent)" />
-                <p>Loading files from phone...</p>
-              </div>
-            ) : filteredPhoneFiles.length === 0 ? (
-              <div className="center-empty-state">
-                <Folder size={36} color="var(--muted)" />
-                <p>{phoneSearch ? 'No files match your search filter.' : 'This directory is empty.'}</p>
-              </div>
-            ) : (
-              <table className="files-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Size</th>
-                    <th>Modified</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredPhoneFiles.map((entry) => (
-                    <tr
-                      key={entry.path}
-                      className={`file-row ${entry.type === 'dir' ? 'row-dir' : 'row-file'}`}
-                      onDoubleClick={() => {
-                        if (entry.type === 'dir') handlePhoneNavigate(entry.path);
-                        else handlePhoneDownload(entry);
-                      }}
-                    >
-                      <td className="cell-name">
-                        {getFileIcon(entry.name, entry.type === 'dir')}
-                        <span
-                          className="file-name-text"
-                          onClick={() => {
-                            if (entry.type === 'dir') handlePhoneNavigate(entry.path);
-                          }}
-                        >
-                          {entry.name}
-                        </span>
-                      </td>
-                      <td className="cell-size">{entry.type === 'dir' ? '—' : formatBytes(entry.size)}</td>
-                      <td className="cell-date">{formatDate(entry.modified)}</td>
-                      <td className="cell-actions">
-                        {entry.type !== 'dir' && (
-                          <button
-                            className="btn-icon-small"
-                            onClick={() => handlePhoneDownload(entry)}
-                            title="Download to PC"
-                          >
-                            <Download size={14} />
-                          </button>
-                        )}
-                        <button
-                          className="btn-icon-small danger"
-                          onClick={() => handlePhoneDelete(entry)}
-                          title="Delete from phone"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ── SECTION 2: PC-to-Phone Upload & File Transfer Hub ────────────── */}
-      {activeTab === 'transfer-hub' && (
-        <div className="transfer-hub-section">
-          {/* Target destination selector */}
-          <div className="dest-selector-card">
-            <div className="dest-header">
-              <span className="dest-title">Phone Destination Directory:</span>
-              <div className="quick-presets">
-                <button
-                  className={`preset-btn ${targetPhoneDir === '/storage/emulated/0/Download' ? 'active' : ''}`}
-                  onClick={() => {
-                    setTargetPhoneDir('/storage/emulated/0/Download');
-                    setCustomDirInput('');
-                  }}
-                >
-                  Downloads
-                </button>
-                <button
-                  className={`preset-btn ${targetPhoneDir === '/storage/emulated/0/DCIM/Camera' ? 'active' : ''}`}
-                  onClick={() => {
-                    setTargetPhoneDir('/storage/emulated/0/DCIM/Camera');
-                    setCustomDirInput('');
-                  }}
-                >
-                  Camera (DCIM)
-                </button>
-                <button
-                  className={`preset-btn ${targetPhoneDir === '/storage/emulated/0/Documents' ? 'active' : ''}`}
-                  onClick={() => {
-                    setTargetPhoneDir('/storage/emulated/0/Documents');
-                    setCustomDirInput('');
-                  }}
-                >
-                  Documents
-                </button>
-                <button
-                  className={`preset-btn ${targetPhoneDir === phonePath ? 'active' : ''}`}
-                  onClick={() => {
-                    setTargetPhoneDir(phonePath);
-                    setCustomDirInput('');
-                  }}
-                >
-                  Current Explorer Folder
-                </button>
-              </div>
-            </div>
-
-            <div className="path-display-row">
-              <span className="label-icon">📂</span>
-              <input
-                type="text"
-                className="input path-input"
-                placeholder="/storage/emulated/0/Download"
-                value={customDirInput || targetPhoneDir}
-                onChange={(e) => setCustomDirInput(e.target.value)}
-              />
-            </div>
-          </div>
-
-          {/* Drag & Drop Upload Zone */}
-          <div
-            className={`drop-zone-large ${isDraggingOver ? 'dragging-over' : ''} ${!phoneOnline ? 'disabled' : ''}`}
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <UploadCloud size={48} className="drop-icon" />
-            <h3>Drag & Drop Files Here to Send to Phone</h3>
-            <p>Or click to browse files from your computer</p>
-            <span className="sub-hint">
-              Directly streams to {customDirInput || targetPhoneDir} via WebSocket streaming
-            </span>
-            <input
-              type="file"
-              multiple
-              ref={fileInputRef}
-              style={{ display: 'none' }}
-              onChange={(e) => handleFilesSelected(e.target.files)}
-              disabled={!phoneOnline}
-            />
-          </div>
-
-          {/* Active Transfers Queue */}
-          <div className="transfer-queue-card">
-            <div className="queue-header">
-              <div className="queue-title-wrap">
-                <h3>Transfer Queue & History</h3>
-                <span className="count-tag">{transfers.length} items</span>
-              </div>
-              {transfers.length > 0 && (
-                <button className="btn btn-sm" onClick={clearCompletedTransfers}>
-                  Clear Completed
-                </button>
+    <div className="files" {...dropHandlers}>
+      <div className="files-head">
+        <div className="tabs">
+          <button className={onPhone ? 'active' : ''} aria-pressed={onPhone} onClick={() => handleTabChange('phone')}>Phone</button>
+          <button className={onPhone ? '' : 'active'} aria-pressed={!onPhone} onClick={() => handleTabChange('storage')}>Server storage</button>
+          {!onPhone && (
+            <div className="storage-bar">
+              {storage.status === 'open' && <VaultPanel vault={storage} />}
+              {quota?.quota > 0 && (
+                <div className="quota">
+                  <div className={`bar ${quota.used / quota.quota >= 0.9 ? 'full' : ''}`}>
+                    <i style={{ width: `${Math.min(100, (quota.used / quota.quota) * 100)}%` }} />
+                  </div>
+                  {formatBytes(quota.used)} of {formatBytes(quota.quota)} used
+                </div>
               )}
             </div>
+          )}
+        </div>
 
-            {transfers.length === 0 ? (
-              <div className="queue-empty">
-                <Send size={24} color="var(--muted)" />
-                <p>No transfers yet. Drop files above to send them directly to your phone.</p>
-              </div>
-            ) : (
-              <div className="transfer-items-list">
-                {transfers.map((item) => (
-                  <div key={item.id} className="transfer-item-row">
-                    <div className="item-icon-wrap">{getFileIcon(item.name, false)}</div>
-                    <div className="item-info">
-                      <div className="item-top-line">
-                        <span className="item-name" title={item.name}>
-                          {item.name}
-                        </span>
-                        <span className="item-size">{formatBytes(item.size)}</span>
-                      </div>
-                      <div className="item-dest-line">
-                        <ArrowRight size={12} />
-                        <span className="item-dest">{item.dest}</span>
-                      </div>
-                      {item.status === 'uploading' && (
-                        <div className="item-progress-track">
-                          <div
-                            className="item-progress-bar"
-                            style={{ width: `${item.progress}%` }}
-                          ></div>
-                        </div>
-                      )}
-                    </div>
-                    <div className="item-status-wrap">
-                      {item.status === 'uploading' && (
-                        <span className="status-pill uploading">{item.progress}%</span>
-                      )}
-                      {item.status === 'completed' && (
-                        <span className="status-pill completed">
-                          <CheckCircle2 size={13} /> Completed
-                        </span>
-                      )}
-                      {item.status === 'failed' && (
-                        <span className="status-pill failed" title={item.error}>
-                          <XCircle size={13} /> Failed
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+        {onPhone && selectedDeviceId && (
+          <>
+            <div className="toolbar">
+              <Crumbs
+                root="Phone"
+                segments={phoneSegments}
+                onGo={(n) => handlePhoneNavigate([PHONE_ROOT, ...phoneSegments.slice(0, n)].join('/'))}
+              />
+              {searchBox}
+              {iconButton(RefreshCw, 'Refresh', () => requestPhoneFiles(phonePath), { disabled: loadingPhone || !phoneOnline, spin: loadingPhone })}
+              {uploadButton(phonePath === PHONE_ROOT ? 'Send to Download' : 'Send here')}
+            </div>
+            <div className="shortcuts">
+              {SHORTCUTS.map(([label, path]) => (
+                <button key={path} className={`chip ${phonePath === path ? 'active' : ''}`} disabled={!phoneOnline} onClick={() => handlePhoneNavigate(path)}>{label}</button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {!onPhone && (!needsPassword || pcPath) && (
+          <div className="toolbar">
+            <Crumbs root="All files" segments={pcSegments} onGo={(n) => fetchPcFiles(pcSegments.slice(0, n).join('/'))} />
+            {searchBox}
+            {iconButton(RefreshCw, 'Refresh', () => fetchPcFiles(pcPath), { disabled: loadingPc, spin: loadingPc })}
+            {uploadButton(pcUploading ? 'Uploading…' : 'Upload')}
           </div>
+        )}
+      </div>
+
+      {onPhone ? (
+        <div className="files-list">
+          {!selectedDeviceId ? <NoPhone />
+            : !phoneOnline ? <Empty icon={Smartphone} title="The phone is offline">Open the app on the phone to connect it.</Empty>
+            : loadingPhone && phoneFiles.length === 0 ? <Empty>Loading…</Empty>
+            : (
+              <FileTable
+                entries={phoneFiles}
+                search={search}
+                empty="This folder is empty. Drop files here to send them to the phone."
+                onOpen={(e) => handlePhoneNavigate(e.path)}
+                onDownload={handlePhoneDownload}
+                actions={(e) => (
+                  <>
+                    {e.type !== 'dir' && iconButton(Download, 'Save to this computer', () => handlePhoneDownload(e))}
+                    {iconButton(Trash2, 'Delete', () => handlePhoneDelete(e), { danger: true })}
+                  </>
+                )}
+              />
+            )}
+        </div>
+      ) : (
+        <div className="files-list">
+          {storage.status !== 'open' && <VaultPanel vault={storage} />}
+          {(loadingPc || storage.status === 'loading') && pcFiles.length === 0 ? <Empty>Loading…</Empty>
+            : !needsPassword || pcPath ? storageTable
+            : pcFiles.length > 0 && (
+              <details className="locked">
+                <summary>{pcFiles.length === 1 ? '1 item' : `${pcFiles.length} items`} in storage</summary>
+                {storageTable}
+              </details>
+            )}
         </div>
       )}
 
-      {/* ── SECTION 3: PC Server Storage ─────────────────────────────────── */}
-      {activeTab === 'pc-cloud' && (
-        <div className="explorer-section">
-          {quota && quota.quota > 0 && (() => {
-            const pct = Math.min(100, Math.round((quota.used / quota.quota) * 100));
-            const left = Math.max(0, quota.quota - quota.used);
-            const color = pct >= 90 ? '#ef4444' : pct >= 70 ? '#f59e0b' : 'var(--accent, #f97316)';
-            return (
-              <div className="quota-meter" title={`${pct}% of your storage is used`} style={{ margin: '0 0 12px', fontSize: 12.5 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 5 }}>
-                  <span>{formatBytes(quota.used)} of {formatBytes(quota.quota)} used</span>
-                  <strong>{formatBytes(left)} left</strong>
-                </div>
-                <div style={{ height: 6, borderRadius: 3, background: 'rgba(128,128,128,0.25)', overflow: 'hidden' }}>
-                  <div style={{ width: `${pct}%`, height: '100%', background: color, transition: 'width .3s' }} />
-                </div>
-              </div>
-            );
-          })()}
-          <VaultPanel vault={storage} />
-          <div className="explorer-toolbar">
-            <div className="nav-controls">
-              <button
-                className="btn btn-icon"
-                onClick={() => {
-                  const parts = pcPath.split('/').filter(Boolean);
-                  parts.pop();
-                  fetchPcFiles(parts.join('/'));
-                }}
-                disabled={!pcPath}
-                title="Go Up"
-              >
-                <ArrowUp size={16} />
-              </button>
-              <button
-                className="btn btn-icon"
-                onClick={() => fetchPcFiles(pcPath)}
-                disabled={loadingPc}
-                title="Refresh"
-              >
-                <RefreshCw size={16} className={loadingPc ? 'spin' : ''} />
-              </button>
-            </div>
+      {dragging && <div className="drop">{onPhone ? `Drop to send to ${shortPath(uploadDir)}` : 'Drop to encrypt and upload'}</div>}
 
-            <div className="phone-breadcrumbs">
-              <span className="root-tag" onClick={() => fetchPcFiles('')}>
-                💻 PC Root (/api/files)
-              </span>
-              {pcPath
-                .split('/')
-                .filter(Boolean)
-                .map((seg, idx, arr) => (
-                  <React.Fragment key={idx}>
-                    <span className="path-sep">/</span>
-                    <span
-                      className="crumb-link"
-                      onClick={() => fetchPcFiles(arr.slice(0, idx + 1).join('/'))}
-                    >
-                      {seg}
-                    </span>
-                  </React.Fragment>
-                ))}
-            </div>
-
-            <div className="search-sort-bar">
-              <label
-                className="btn primary"
-                style={{ cursor: vault ? 'pointer' : 'not-allowed', opacity: vault ? 1 : 0.5 }}
-                title={vault ? undefined : 'Enter your storage password first'}
-              >
-                <UploadCloud size={14} />
-                <span>{pcUploading ? 'Uploading...' : 'Upload to PC'}</span>
-                <input
-                  type="file"
-                  multiple
-                  onChange={handlePcUpload}
-                  style={{ display: 'none' }}
-                  disabled={pcUploading || !vault}
-                />
-              </label>
-            </div>
-          </div>
-
-          <div className="file-list-view">
-            {loadingPc && pcFiles.length === 0 ? (
-              <div className="center-empty-state">
-                <RefreshCw size={32} className="spin" color="var(--accent)" />
-                <p>Loading files from PC server...</p>
-              </div>
-            ) : pcFiles.length === 0 ? (
-              <div className="center-empty-state">
-                <HardDrive size={36} color="var(--muted)" />
-                <p>No files in this PC folder. Upload files using the button above.</p>
-              </div>
-            ) : (
-              <table className="files-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Size</th>
-                    <th>Modified</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pcFiles.map((entry) => (
-                    <tr
-                      key={entry.path}
-                      className={`file-row ${entry.type === 'dir' ? 'row-dir' : 'row-file'}`}
-                      onDoubleClick={() => {
-                        if (entry.type === 'dir') fetchPcFiles(entry.path);
-                        else handlePcDownload(entry);
-                      }}
-                    >
-                      <td className="cell-name">
-                        {getFileIcon(entry.title, entry.type === 'dir')}
-                        <span
-                          className="file-name-text"
-                          onClick={() => {
-                            if (entry.type === 'dir') fetchPcFiles(entry.path);
-                          }}
-                        >
-                          {entry.title}
-                        </span>
-                        {entry.type !== 'dir' && !entry.locked && (
-                          <span style={{ color: 'var(--amber)', fontSize: 11, marginLeft: 8 }}>Not encrypted</span>
-                        )}
-                      </td>
-                      <td className="cell-size">{entry.type === 'dir' ? '—' : formatBytes(entry.size)}</td>
-                      <td className="cell-date">{formatDate(entry.modified)}</td>
-                      <td className="cell-actions">
-                        {entry.type !== 'dir' && !entry.locked && vault && (
-                          <button
-                            className="btn-icon-small"
-                            onClick={() => handlePcEncrypt(entry)}
-                            disabled={!!pcBusy}
-                            title="Encrypt this file"
-                          >
-                            <Lock size={14} />
-                          </button>
-                        )}
-                        {entry.type !== 'dir' && (
-                          <button
-                            className="btn-icon-small"
-                            onClick={() => handlePcDownload(entry)}
-                            disabled={!!pcBusy || (entry.locked && !entry.readable)}
-                            title={pcBusy === entry.path ? 'Working…' : 'Download'}
-                          >
-                            <Download size={14} />
-                          </button>
-                        )}
-                        <button
-                          className="btn-icon-small danger"
-                          onClick={() => handlePcDelete(entry)}
-                          title="Delete"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      {(downloadProgress || transfers.length > 0) && (
+        <div className="transfers" role="status">
+          <header>
+            {sending || downloadProgress ? 'Transferring' : 'Transfers'}
+            {transfers.length > sending
+              ? <button className="btn ghost" onClick={clearCompletedTransfers}>Clear</button>
+              : <span style={{ height: 34 }} />}
+          </header>
+          <ul>
+            {downloadProgress && (
+              <li>
+                <div><b>{downloadProgress.name}</b><small>{downloadProgress.percent}%</small></div>
+                <div className="bar"><i style={{ width: `${downloadProgress.percent}%` }} /></div>
+                <small>From the phone</small>
+              </li>
             )}
-          </div>
+            {transfers.map((t) => (
+              <li key={t.id}>
+                <div><b title={t.name}>{t.name}</b><small>{t.status === 'uploading' ? `${t.progress}%` : formatBytes(t.size)}</small></div>
+                {t.status === 'uploading' && <div className="bar"><i style={{ width: `${t.progress}%` }} /></div>}
+                {t.status === 'failed'
+                  ? <small className="bad">Failed: {t.error}</small>
+                  : <small>{t.status === 'completed' ? 'Saved in' : 'To'} {shortPath(t.dest.slice(0, t.dest.lastIndexOf('/')))}</small>}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
-
-      {/* Integrated Page CSS */}
-      <style>{`
-        .files-page-layout {
-          flex: 1;
-          display: flex;
-          flex-direction: column;
-          background: var(--bg);
-          overflow: hidden;
-        }
-
-        /* Top Segregation Tab Bar */
-        .files-tab-header {
-          background: var(--bg2);
-          border-bottom: 1px solid var(--border);
-          padding: 8px 18px 0 18px;
-          flex-shrink: 0;
-        }
-        .tab-buttons-wrap {
-          display: flex;
-          gap: 6px;
-        }
-        .seg-tab-btn {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          background: transparent;
-          border: none;
-          border-bottom: 2px solid transparent;
-          color: var(--muted);
-          padding: 10px 16px;
-          font-size: 13.5px;
-          font-weight: 500;
-          cursor: pointer;
-          transition: all 0.15s ease;
-        }
-        .seg-tab-btn:hover {
-          color: var(--text);
-        }
-        .seg-tab-btn.active {
-          color: var(--accent2);
-          border-bottom-color: var(--accent);
-          font-weight: 600;
-        }
-        .status-badge {
-          font-size: 10px;
-          padding: 2px 7px;
-          border-radius: 12px;
-          font-weight: 600;
-          text-transform: uppercase;
-        }
-        .status-badge.online {
-          background: rgba(34, 197, 94, 0.15);
-          color: var(--green);
-          border: 1px solid rgba(34, 197, 94, 0.3);
-        }
-        .status-badge.offline {
-          background: rgba(239, 68, 68, 0.15);
-          color: var(--red);
-          border: 1px solid rgba(239, 68, 68, 0.3);
-        }
-        .badge-pulse {
-          font-size: 10.5px;
-          background: var(--accent);
-          color: var(--on-accent);
-          padding: 2px 7px;
-          border-radius: 12px;
-          font-weight: 600;
-        }
-
-        /* Explorer Section */
-        .explorer-section {
-          flex: 1;
-          display: flex;
-          flex-direction: column;
-          overflow: hidden;
-        }
-        .explorer-toolbar {
-          background: var(--bg2);
-          border-bottom: 1px solid var(--border);
-          padding: 10px 16px;
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          flex-shrink: 0;
-        }
-        .nav-controls {
-          display: flex;
-          gap: 6px;
-        }
-        .btn-icon {
-          padding: 8px 10px;
-        }
-        .phone-breadcrumbs {
-          flex: 1;
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          background: var(--bg3);
-          border: 1px solid var(--border);
-          border-radius: 8px;
-          padding: 6px 12px;
-          font-size: 12.5px;
-          overflow-x: auto;
-          white-space: nowrap;
-        }
-        .root-tag {
-          font-weight: 600;
-          color: var(--accent2);
-          cursor: pointer;
-        }
-        .root-tag:hover, .crumb-link:hover {
-          text-decoration: underline;
-        }
-        .crumb-link {
-          color: var(--text);
-          cursor: pointer;
-        }
-        .path-sep {
-          color: var(--muted);
-        }
-        .search-sort-bar {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-        }
-        .search-input-box {
-          display: flex;
-          align-items: center;
-          background: var(--bg3);
-          border: 1px solid var(--border);
-          border-radius: 8px;
-          padding: 0 10px;
-        }
-        .search-input-box input {
-          background: transparent;
-          border: none;
-          color: var(--text);
-          font-size: 12.5px;
-          padding: 6px 6px;
-          outline: none;
-          width: 140px;
-        }
-        .search-icon {
-          color: var(--muted);
-        }
-
-        /* Download Active Banner */
-        .download-active-banner {
-          background: rgba(255, 106, 31, 0.12);
-          border-bottom: 1px solid var(--accent);
-          padding: 8px 16px;
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          font-size: 12.5px;
-          color: var(--accent2);
-        }
-        .banner-progress-bar {
-          flex: 1;
-          height: 6px;
-          background: rgba(255, 255, 255, 0.1);
-          border-radius: 3px;
-          overflow: hidden;
-          margin-left: 12px;
-        }
-        .banner-progress-fill {
-          height: 100%;
-          background: var(--accent);
-          transition: width 0.2s ease;
-        }
-
-        /* Files Table */
-        .file-list-view {
-          flex: 1;
-          overflow-y: auto;
-          padding: 8px 16px;
-        }
-        .files-table {
-          width: 100%;
-          border-collapse: collapse;
-          font-size: 13px;
-        }
-        .files-table th {
-          text-align: left;
-          padding: 10px 12px;
-          color: var(--muted);
-          font-size: 11px;
-          font-weight: 600;
-          text-transform: uppercase;
-          letter-spacing: 0.5px;
-          border-bottom: 1px solid var(--border);
-        }
-        .file-row {
-          border-bottom: 1px solid var(--border);
-          transition: background 0.15s ease;
-          user-select: none;
-        }
-        .file-row:hover {
-          background: var(--bg3);
-        }
-        .file-row td {
-          padding: 10px 12px;
-        }
-        .cell-name {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-        }
-        .file-name-text {
-          cursor: pointer;
-          color: var(--text);
-          font-weight: 500;
-        }
-        .row-dir .file-name-text {
-          color: #fff;
-          font-weight: 600;
-        }
-        .cell-size, .cell-date {
-          color: var(--muted);
-          font-size: 12px;
-          white-space: nowrap;
-        }
-        .cell-actions {
-          text-align: right;
-          white-space: nowrap;
-        }
-        .btn-icon-small {
-          background: transparent;
-          border: 1px solid var(--border);
-          border-radius: 6px;
-          color: var(--muted);
-          padding: 5px 8px;
-          cursor: pointer;
-          margin-left: 6px;
-          transition: all 0.15s ease;
-        }
-        .btn-icon-small:hover {
-          color: var(--accent2);
-          border-color: var(--accent);
-          background: var(--accent-glow);
-        }
-        .btn-icon-small.danger:hover {
-          color: var(--red);
-          border-color: var(--red);
-          background: rgba(239, 68, 68, 0.15);
-        }
-        .icon-dir { color: #eab308; }
-        .icon-img { color: #10b981; }
-        .icon-video { color: #38bdf8; }
-        .icon-audio { color: #ec4899; }
-        .icon-archive { color: #f97316; }
-        .icon-file { color: var(--muted); }
-
-        /* Transfer Hub Layout */
-        .transfer-hub-section {
-          flex: 1;
-          display: flex;
-          flex-direction: column;
-          gap: 16px;
-          padding: 20px 24px;
-          overflow-y: auto;
-        }
-        .dest-selector-card {
-          background: var(--bg2);
-          border: 1px solid var(--border);
-          border-radius: 14px;
-          padding: 16px;
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-        }
-        .dest-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          flex-wrap: wrap;
-          gap: 10px;
-        }
-        .dest-title {
-          font-size: 13px;
-          font-weight: 600;
-          color: var(--text);
-        }
-        .quick-presets {
-          display: flex;
-          gap: 6px;
-          flex-wrap: wrap;
-        }
-        .preset-btn {
-          background: var(--bg3);
-          border: 1px solid var(--border);
-          color: var(--muted);
-          border-radius: 6px;
-          padding: 4px 10px;
-          font-size: 11.5px;
-          cursor: pointer;
-          transition: all 0.15s ease;
-        }
-        .preset-btn:hover {
-          color: var(--text);
-          border-color: var(--accent);
-        }
-        .preset-btn.active {
-          background: var(--accent-glow);
-          color: var(--accent2);
-          border-color: var(--accent);
-          font-weight: 600;
-        }
-        .path-display-row {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-        }
-        .path-input {
-          font-family: monospace;
-          font-size: 12.5px;
-        }
-
-        /* Drop Zone */
-        .drop-zone-large {
-          border: 2px dashed var(--border);
-          border-radius: 16px;
-          background: rgba(23, 22, 19, 0.6);
-          padding: 40px 24px;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          text-align: center;
-          cursor: pointer;
-          transition: all 0.2s ease;
-        }
-        .drop-zone-large:hover, .drop-zone-large.dragging-over {
-          border-color: var(--accent);
-          background: rgba(255, 106, 31, 0.08);
-          transform: scale(1.005);
-        }
-        .drop-zone-large.disabled {
-          opacity: 0.5;
-          cursor: not-allowed;
-        }
-        .drop-icon {
-          color: var(--accent2);
-          margin-bottom: 12px;
-        }
-        .drop-zone-large h3 {
-          font-size: 17px;
-          color: #fff;
-          margin-bottom: 6px;
-        }
-        .drop-zone-large p {
-          color: var(--muted);
-          font-size: 13.5px;
-          margin-bottom: 8px;
-        }
-        .sub-hint {
-          font-size: 11.5px;
-          color: var(--accent2);
-          font-family: monospace;
-        }
-
-        /* Transfer Queue */
-        .transfer-queue-card {
-          background: var(--bg2);
-          border: 1px solid var(--border);
-          border-radius: 14px;
-          padding: 16px;
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-        }
-        .queue-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          border-bottom: 1px solid var(--border);
-          padding-bottom: 10px;
-        }
-        .queue-title-wrap {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-        }
-        .queue-title-wrap h3 {
-          font-size: 14px;
-          font-weight: 600;
-          color: #fff;
-        }
-        .count-tag {
-          font-size: 11px;
-          background: var(--bg3);
-          border: 1px solid var(--border);
-          color: var(--muted);
-          padding: 2px 8px;
-          border-radius: 10px;
-        }
-        .queue-empty {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          padding: 30px;
-          gap: 10px;
-          color: var(--muted);
-          font-size: 13px;
-        }
-        .transfer-items-list {
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-          max-height: 320px;
-          overflow-y: auto;
-        }
-        .transfer-item-row {
-          background: var(--bg3);
-          border: 1px solid var(--border);
-          border-radius: 10px;
-          padding: 10px 14px;
-          display: flex;
-          align-items: center;
-          gap: 14px;
-        }
-        .item-icon-wrap {
-          flex-shrink: 0;
-        }
-        .item-info {
-          flex: 1;
-          display: flex;
-          flex-direction: column;
-          gap: 4px;
-          min-width: 0;
-        }
-        .item-top-line {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          gap: 10px;
-        }
-        .item-name {
-          font-size: 13px;
-          font-weight: 500;
-          color: var(--text);
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .item-size {
-          font-size: 11.5px;
-          color: var(--muted);
-          flex-shrink: 0;
-        }
-        .item-dest-line {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          color: var(--muted);
-          font-size: 11px;
-          font-family: monospace;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .item-progress-track {
-          height: 4px;
-          background: rgba(255, 255, 255, 0.08);
-          border-radius: 2px;
-          overflow: hidden;
-          margin-top: 4px;
-        }
-        .item-progress-bar {
-          height: 100%;
-          background: var(--accent);
-          transition: width 0.15s ease;
-        }
-        .status-pill {
-          font-size: 11px;
-          font-weight: 600;
-          padding: 4px 10px;
-          border-radius: 20px;
-          display: flex;
-          align-items: center;
-          gap: 5px;
-        }
-        .status-pill.uploading {
-          background: rgba(255, 106, 31, 0.15);
-          color: var(--accent2);
-          border: 1px solid rgba(255, 106, 31, 0.3);
-        }
-        .status-pill.completed {
-          background: rgba(34, 197, 94, 0.15);
-          color: var(--green);
-          border: 1px solid rgba(34, 197, 94, 0.3);
-        }
-        .status-pill.failed {
-          background: rgba(239, 68, 68, 0.15);
-          color: var(--red);
-          border: 1px solid rgba(239, 68, 68, 0.3);
-        }
-
-        .center-empty-state {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          padding: 60px 20px;
-          text-align: center;
-          gap: 12px;
-          color: var(--muted);
-        }
-        .center-empty-state h3 {
-          color: #fff;
-          font-size: 16px;
-        }
-        .empty-files-container {
-          flex: 1;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          padding: 40px;
-          text-align: center;
-          gap: 12px;
-        }
-        .btn-sm {
-          padding: 4px 10px;
-          font-size: 11.5px;
-        }
-      `}</style>
     </div>
+  );
+}
+
+/** "Phone › DCIM › Camera": every part goes there. */
+function Crumbs({ root, segments, onGo }) {
+  return (
+    <div className="crumbs">
+      {[root, ...segments].map((name, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && <ChevronRight size={14} />}
+          <button onClick={() => onGo(i)}>{name}</button>
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
+
+function FileTable({ entries, search, empty, onOpen, onDownload, actions }) {
+  const [sort, setSort] = useState({ by: 'name', dir: 1 });
+  const nameOf = (e) => e.title || e.name;
+  const shown = entries
+    .filter((e) => nameOf(e).toLowerCase().includes(search.toLowerCase()))
+    .sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+      if (sort.by === 'name') return nameOf(a).localeCompare(nameOf(b)) * sort.dir;
+      return ((a[sort.by] || 0) - (b[sort.by] || 0)) * sort.dir;
+    });
+  if (shown.length === 0) return <Empty icon={Folder}>{search ? 'Nothing matches your search.' : empty}</Empty>;
+
+  const header = (by, label, cls) => (
+    <th className={cls} aria-sort={sort.by === by ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}>
+      <button onClick={() => setSort((s) => ({ by, dir: s.by === by ? -s.dir : 1 }))}>
+        {label}{sort.by === by && (sort.dir === 1 ? <ArrowUp size={13} /> : <ArrowDown size={13} />)}
+      </button>
+    </th>
+  );
+  return (
+    <table>
+      <thead>
+        <tr>
+          {header('name', 'Name', '')}
+          {header('size', 'Size', 'c-size')}
+          {header('modified', 'Changed', 'c-date')}
+          <th className="c-act" aria-label="Actions" />
+        </tr>
+      </thead>
+      <tbody>
+        {shown.map((e) => {
+          const isDir = e.type === 'dir';
+          return (
+            <tr key={e.path} onDoubleClick={() => { if (!isDir) onDownload(e); }}>
+              <td className="c-name">
+                <div className={isDir ? 'dir' : ''}>
+                  {getFileIcon(nameOf(e), isDir)}
+                  {isDir ? <button onClick={() => onOpen(e)}>{nameOf(e)}</button> : <span title={nameOf(e)}>{nameOf(e)}</span>}
+                  {!isDir && e.locked === false && <small>Not encrypted</small>}
+                </div>
+              </td>
+              <td className="c-size">{isDir ? '' : formatBytes(e.size)}</td>
+              <td className="c-date">{formatDate(e.modified)}</td>
+              <td className="c-act" onDoubleClick={(ev) => ev.stopPropagation()}>{actions(e)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
