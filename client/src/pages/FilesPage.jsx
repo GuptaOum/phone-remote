@@ -113,6 +113,7 @@ export default function FilesPage() {
   const [pcFiles, setPcFiles] = useState([]);
   const [loadingPc, setLoadingPc] = useState(false);
   const [pcUploading, setPcUploading] = useState(false);
+  const [quota, setQuota] = useState(null); // { used, quota } in bytes
 
   const activeDownloadsRef = useRef(new Map());
 
@@ -377,11 +378,21 @@ export default function FilesPage() {
     }
   }, [api]);
 
+  const fetchQuota = useCallback(async () => {
+    try {
+      const res = await api('/api/files/quota');
+      if (res.ok) setQuota(await res.json());
+    } catch (e) {
+      console.error('Failed to load storage quota:', e);
+    }
+  }, [api]);
+
   useEffect(() => {
     if (activeTab === 'pc-cloud') {
       fetchPcFiles(pcPath);
+      fetchQuota();
     }
-  }, [activeTab, pcPath, fetchPcFiles]);
+  }, [activeTab, pcPath, fetchPcFiles, fetchQuota]);
 
   const handlePcUpload = async (e) => {
     const files = e.target.files;
@@ -397,11 +408,16 @@ export default function FilesPage() {
         headers: { Authorization: `Bearer ${localStorage.getItem('pr_token')}` },
         body: formData,
       });
-      if (!res.ok) throw new Error('Upload failed');
+      if (!res.ok) {
+        // The server explains quota and disk refusals; show that, not a bare "failed".
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || 'Upload failed');
+      }
       fetchPcFiles(pcPath);
     } catch (err) {
       alert(`Upload error: ${err.message}`);
     } finally {
+      fetchQuota();
       setPcUploading(false);
       e.target.value = '';
     }
@@ -412,6 +428,7 @@ export default function FilesPage() {
     try {
       await api(`/api/files?path=${encodeURIComponent(filePath)}`, { method: 'DELETE' });
       fetchPcFiles(pcPath);
+      fetchQuota();
     } catch (err) {
       alert(`Delete error: ${err.message}`);
     }
@@ -802,6 +819,22 @@ export default function FilesPage() {
       {/* ── SECTION 3: PC Server Storage ─────────────────────────────────── */}
       {activeTab === 'pc-cloud' && (
         <div className="explorer-section">
+          {quota && quota.quota > 0 && (() => {
+            const pct = Math.min(100, Math.round((quota.used / quota.quota) * 100));
+            const left = Math.max(0, quota.quota - quota.used);
+            const color = pct >= 90 ? '#ef4444' : pct >= 70 ? '#f59e0b' : 'var(--accent, #f97316)';
+            return (
+              <div className="quota-meter" title={`${pct}% of your storage is used`} style={{ margin: '0 0 12px', fontSize: 12.5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 5 }}>
+                  <span>{formatBytes(quota.used)} of {formatBytes(quota.quota)} used</span>
+                  <strong>{formatBytes(left)} left</strong>
+                </div>
+                <div style={{ height: 6, borderRadius: 3, background: 'rgba(128,128,128,0.25)', overflow: 'hidden' }}>
+                  <div style={{ width: `${pct}%`, height: '100%', background: color, transition: 'width .3s' }} />
+                </div>
+              </div>
+            );
+          })()}
           <div className="explorer-toolbar">
             <div className="nav-controls">
               <button
