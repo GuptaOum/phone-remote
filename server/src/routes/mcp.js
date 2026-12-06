@@ -377,7 +377,7 @@ const SERVER_INSTRUCTIONS = [
 const READ_ONLY_TOOLS = new Set([
   'list_devices', 'get_location', 'get_device_status', 'get_foreground_app', 'get_ui_tree', 'wait_for',
   'list_apps', 'find_unused_apps', 'read_notifications', 'take_screenshot', 'wait', 'list_files', 'get_file',
-  'get_clipboard',
+  'get_clipboard', 'find_contact',
 ]);
 const DESTRUCTIVE_TOOLS = new Set(['uninstall_app', 'clear_app_storage', 'delete_file']);
 // Reach outside this server and the phone (arbitrary URLs).
@@ -387,7 +387,7 @@ const WHATSAPP_PACKAGES = new Set(['com.whatsapp', 'com.whatsapp.w4b']);
 const TOOL_TITLES = {
   list_devices: 'List devices', get_location: 'Get location', get_device_status: 'Get device status',
   get_foreground_app: 'Get foreground app', get_ui_tree: 'Read screen (UI tree)', wait_for: 'Wait for screen element',
-  list_apps: 'List installed apps', find_unused_apps: 'Find unused apps', open_url: 'Open URL or deep link',
+  find_contact: 'Find a contact', list_apps: 'List installed apps', find_unused_apps: 'Find unused apps', open_url: 'Open URL or deep link',
   uninstall_app: 'Uninstall app', clear_app_storage: 'Clear app cache / data', read_notifications: 'Read notifications',
   take_screenshot: 'Take screenshot', tap: 'Tap', long_press: 'Long press', swipe: 'Swipe', scroll: 'Scroll',
   collect_list: 'Read a whole scrolling list',
@@ -623,6 +623,36 @@ function createPhoneRemoteServer() {
         ? ` Currently in ${last.package || 'an unknown app'}; visible: ${seen.length ? seen.join(' | ') : '(nothing readable)'}.`
         : ' The phone never returned a readable screen.';
       return textResult(`Timed out after ${timeoutMs / 1000}s waiting for ${what} to ${want ? 'appear' : 'disappear'}.${hint}`, true);
+    }
+  );
+
+  // find_contact
+  tool(
+    'find_contact',
+    'Look up people in the contacts on the phone by name (case-insensitive part of the name) and get their phone numbers, so you can go from "message Utkarsh" straight to a number without opening the Contacts app. Leave query empty to list the first contacts. Read-only. Needs the one-time Contacts permission for Phone Remote on the phone; if it is missing the tool says how to grant it.',
+    {
+      deviceId: z.string().describe('Device id from list_devices'),
+      query: z.string().max(100).optional().describe('Part of the contact name, e.g. "utkarsh"'),
+      limit: z.coerce.number().int().min(1).max(50).optional().describe('Most contacts to return (default 10)'),
+    },
+    async ({ deviceId, query, limit }, { authInfo }) => {
+      if (!signaling.presence.isOnline(authInfo.userId, deviceId)) return offline();
+      if (!signaling.deviceSupports(authInfo.userId, deviceId, 'contacts')) {
+        return textResult('This phone build cannot read contacts — update the app.', true);
+      }
+      try {
+        const r = await signaling.requestFromPhone(authInfo.userId, deviceId, (id) => ({ type: 'contacts', id, query: query || '', limit: limit || 10 }), 20000, 'contacts');
+        if (r.error === 'contacts_permission_not_granted') {
+          return textResult('Phone Remote has no Contacts permission. On the phone: open_settings page app_info for package com.phoneremote, tap Permissions → Contacts → Allow, then call find_contact again.', true);
+        }
+        if (r.error) return textResult(`The phone could not read contacts: ${r.error}`, true);
+        const list = r.contacts || [];
+        if (!list.length) return textResult(query ? `No contact matches "${query}".` : 'The phone has no contacts with a number.');
+        const more = r.total > list.length ? ` (${r.total} match; showing ${list.length}, pass limit for more)` : '';
+        return textResult([`${list.length} contact(s)${more}. Rows: name | numbers`, ...list.map((c) => `${c.name} | ${c.numbers.join(', ')}`)].join('\n'));
+      } catch (e) {
+        return textResult(e.message, true);
+      }
     }
   );
 

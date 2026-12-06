@@ -1167,6 +1167,7 @@ function setupSignaling(wss, app) {
         case 'device_status_result':
         case 'ui_tree_result':
         case 'list_apps_result':
+        case 'contacts_result':
         case 'open_url_result':
         case 'uninstall_app_result':
         case 'open_app_settings_result':

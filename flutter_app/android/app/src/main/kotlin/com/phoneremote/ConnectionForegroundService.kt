@@ -277,7 +277,7 @@ class ConnectionForegroundService : Service() {
                                     // builds omit it and keep the fire-and-forget path.
                                     put("caps", org.json.JSONArray(listOf(
                                         "control_ack", "device_status", "ui_tree",
-                                        "list_apps", "open_url", "open_url_package", "notifications", "paste", "uninstall_app", "app_sizes", "app_settings", "app_usage", "open_settings", "open_file", "share_file", "clipboard","set_clipboard", "replace_text", "set_volume",
+                                        "list_apps", "contacts", "open_url", "open_url_package", "notifications", "paste", "uninstall_app", "app_sizes", "app_settings", "app_usage", "open_settings", "open_file", "share_file", "clipboard","set_clipboard", "replace_text", "set_volume",
                                         "frame_ack", "webrtc_screen", "webrtc_camera",
                                         "file_media",
                                     )))
@@ -379,6 +379,10 @@ class ConnectionForegroundService : Service() {
                             }
                             "list_apps" -> {
                                 handleListApps(json)
+                                return@post
+                            }
+                            "contacts" -> {
+                                handleContacts(json)
                                 return@post
                             }
                             "open_url" -> {
@@ -1159,6 +1163,57 @@ class ConnectionForegroundService : Service() {
         }
         // Downloads stream for a while — keep them off the ordered worker.
         if (json.optString("type") == "pf_download") Thread(work).start() else pfExecutor.execute(work)
+    }
+
+    /**
+     * Looks a person up in the phone's contacts by name, so an agent can go
+     * from "message Utkarsh" to a number without scrolling the Contacts app.
+     * Read-only. Needs the READ_CONTACTS grant, which the user gives once on
+     * the phone (App info → Permissions → Contacts); without it the reply
+     * says so instead of failing silently.
+     */
+    private fun handleContacts(json: JSONObject) {
+        val id = json.optString("id")
+        if (id.isEmpty()) return
+        Thread {
+            val out = JSONObject().apply { put("type", "contacts_result"); put("id", id) }
+            try {
+                if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.READ_CONTACTS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    out.put("error", "contacts_permission_not_granted")
+                } else {
+                    val query = json.optString("query").trim()
+                    val limit = json.optInt("limit", 10).coerceIn(1, 50)
+                    val phone = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                    val nameCol = android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+                    val numCol = android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+                    val idCol = android.provider.ContactsContract.CommonDataKinds.Phone.CONTACT_ID
+                    val where = if (query.isEmpty()) null else "$nameCol LIKE ?"
+                    val args = if (query.isEmpty()) null else arrayOf("%" + query + "%")
+                    // One entry per contact, numbers de-duplicated by their digits.
+                    val byContact = LinkedHashMap<Long, Pair<String, LinkedHashMap<String, String>>>()
+                    contentResolver.query(phone, arrayOf(idCol, nameCol, numCol), where, args, "$nameCol COLLATE NOCASE ASC")?.use { c ->
+                        while (c.moveToNext()) {
+                            val num = c.getString(2) ?: continue
+                            val entry = byContact.getOrPut(c.getLong(0)) { Pair(c.getString(1) ?: "", LinkedHashMap()) }
+                            entry.second.putIfAbsent(num.filter { it.isDigit() }, num)
+                        }
+                    }
+                    val arr = org.json.JSONArray()
+                    byContact.values.take(limit).forEach { (name, nums) ->
+                        arr.put(JSONObject().apply {
+                            put("name", name)
+                            put("numbers", org.json.JSONArray(nums.values.toList()))
+                        })
+                    }
+                    out.put("contacts", arr)
+                    out.put("total", byContact.size)
+                }
+            } catch (e: Exception) {
+                out.put("error", e.message ?: "contacts_failed")
+            }
+            send(out.toString())
+        }.start()
     }
 
     // Everything the launcher would show. Lets an agent discover what's
