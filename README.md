@@ -269,6 +269,12 @@ codex mcp login phone-remote
 
 **Any other MCP client:** point it at `https://65-1-96-152.sslip.io/mcp`.
 
+**Want it end-to-end encrypted?** With the address above, the server can read
+what your agent and phone send each other. The optional
+[encrypted helper](agent/README.md) runs the same tools on your computer, so
+the server only passes sealed messages. It needs Node and pairing, and works
+with AI apps on your computer only.
+
 ---
 
 ## The Android app

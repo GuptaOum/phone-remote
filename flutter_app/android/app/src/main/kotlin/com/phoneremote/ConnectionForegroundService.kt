@@ -59,6 +59,43 @@ class ConnectionForegroundService : Service() {
         var nextIndex = 0  // next chunk index we expect — makes re-sends idempotent
     }
     private val uploadSessions = mutableMapOf<String, UploadSession>()
+
+    // Request id -> the encrypted line it came over: the answer goes back the same way.
+    private val askedSealed: MutableMap<String, E2e.Session> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, E2e.Session>() {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, E2e.Session>?) = size > 256
+        })
+
+    // What this build can do. The server hears it at registration, a paired AI helper over its own line.
+    private val CAPS = listOf(
+        "control_ack", "device_status", "ui_tree",
+        "list_apps", "contacts", "open_url", "open_url_package", "notifications", "paste", "uninstall_app", "app_sizes", "app_settings", "app_usage", "open_settings", "open_file", "share_file", "clipboard", "set_clipboard", "replace_text", "set_volume",
+        "frame_ack", "webrtc_screen", "webrtc_camera",
+        "file_media", "e2e1",
+    )
+
+    /** The AI tools' requests, from the server or from a paired helper. */
+    private fun handleCommand(json: JSONObject): Boolean {
+        when (json.optString("type")) {
+            "open_app" -> handleOpenApp(json)
+            "device_status" -> handleDeviceStatus(json)
+            "ui_tree" -> handleUiTree(json)
+            "list_apps" -> handleListApps(json)
+            "contacts" -> handleContacts(json)
+            "open_url" -> handleOpenUrl(json)
+            "clipboard" -> handleClipboard(json)
+            "set_clipboard" -> handleSetClipboard(json)
+            "set_volume" -> handleSetVolume(json)
+            "notifications" -> handleNotifications(json)
+            "uninstall_app" -> handleUninstallApp(json)
+            "open_settings" -> handleOpenSettings(json)
+            "open_file" -> handleOpenFile(json)
+            "share_file" -> handleShareFile(json)
+            "open_app_settings" -> handleOpenAppSettings(json)
+            else -> return false
+        }
+        return true
+    }
     private val uploadTouchedAt = mutableMapOf<String, Long>()  // guarded by synchronized(uploadSessions)
     private val cancelledDownloads = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var _cameraFront = true
@@ -288,12 +325,7 @@ class ConnectionForegroundService : Service() {
                                     // Tells the server this build confirms control
                                     // commands and can report device status. Older
                                     // builds omit it and keep the fire-and-forget path.
-                                    put("caps", org.json.JSONArray(listOf(
-                                        "control_ack", "device_status", "ui_tree",
-                                        "list_apps", "contacts", "open_url", "open_url_package", "notifications", "paste", "uninstall_app", "app_sizes", "app_settings", "app_usage", "open_settings", "open_file", "share_file", "clipboard","set_clipboard", "replace_text", "set_volume",
-                                        "frame_ack", "webrtc_screen", "webrtc_camera",
-                                        "file_media", "e2e1",
-                                    )))
+                                    put("caps", org.json.JSONArray(CAPS))
                                     put("privateMode", E2e.isPrivate)
                                     put("locationSealed", E2e.isPaired)
                                 }
@@ -380,66 +412,7 @@ class ConnectionForegroundService : Service() {
                                 handleFlash(json.optInt("count", 3))
                                 return@post
                             }
-                            "open_app" -> {
-                                handleOpenApp(json)
-                                return@post
-                            }
-                            "device_status" -> {
-                                handleDeviceStatus(json)
-                                return@post
-                            }
-                            "ui_tree" -> {
-                                handleUiTree(json)
-                                return@post
-                            }
-                            "list_apps" -> {
-                                handleListApps(json)
-                                return@post
-                            }
-                            "contacts" -> {
-                                handleContacts(json)
-                                return@post
-                            }
-                            "open_url" -> {
-                                handleOpenUrl(json)
-                                return@post
-                            }
-                            "clipboard" -> {
-                                handleClipboard(json)
-                                return@post
-                            }
-                            "set_clipboard" -> {
-                                handleSetClipboard(json)
-                                return@post
-                            }
-                            "set_volume" -> {
-                                handleSetVolume(json)
-                                return@post
-                            }
-                            "notifications" -> {
-                                handleNotifications(json)
-                                return@post
-                            }
-                            "uninstall_app" -> {
-                                handleUninstallApp(json)
-                                return@post
-                            }
-                            "open_settings" -> {
-                                handleOpenSettings(json)
-                                return@post
-                            }
-                            "open_file" -> {
-                                handleOpenFile(json)
-                                return@post
-                            }
-                            "share_file" -> {
-                                handleShareFile(json)
-                                return@post
-                            }
-                            "open_app_settings" -> {
-                                handleOpenAppSettings(json)
-                                return@post
-                            }
+                            else -> if (handleCommand(json)) return@post
                         }
                         onMessage?.invoke(text)
                     } catch (_: Exception) {}
@@ -508,6 +481,10 @@ class ConnectionForegroundService : Service() {
 
     /** To the server in the clear. In Private mode only what E2e lets through. */
     fun send(json: String) {
+        if (askedSealed.isNotEmpty()) {
+            val s = try { askedSealed[JSONObject(json).optString("id")] } catch (_: Exception) { null }
+            if (s != null) return sealTo(s, json)
+        }
         if (E2e.maySendPlain(json)) wire(json)
     }
 
@@ -545,9 +522,13 @@ class ConnectionForegroundService : Service() {
         val opened = E2e.open(s, json.optLong("n"), json.optString("box"))
         val msg = JSONObject(opened.json)
         val fileKey = s.sid + "/" + msg.optString("id")
-        when (msg.optString("type")) {
+        val id = msg.optString("id")
+        val type = msg.optString("type")
+        // File requests answer on their own line already.
+        if (id.isNotEmpty() && !type.startsWith("pf_")) askedSealed[id] = s
+        when (type) {
             "control" -> if (!E2e.pairingActive()) handleControl(msg)
-            "pf_list", "pf_download", "pf_delete",
+            "pf_list", "pf_media", "pf_download", "pf_delete",
             "pf_upload_start", "pf_upload_chunk", "pf_upload_cancel" -> handlePhoneFiles(msg, s, opened.bytes)
             "pf_download_cancel" -> if (s.acked.containsKey(msg.optString("id"))) cancelledDownloads.add(fileKey)
             "pf_chunk_ack" -> synchronized(s.acked) {
@@ -557,7 +538,13 @@ class ConnectionForegroundService : Service() {
             "screenshot" -> handleScreenshot(s)
             "ring" -> handleRing()
             "flash" -> handleFlash(msg.optInt("count", 3))
-            "hi", "get_location" -> sendLastLocation()
+            "hi" -> {
+                sealTo(s, JSONObject().put("type", "caps").put("caps", org.json.JSONArray(CAPS)).toString())
+                sendLastLocation()
+            }
+            "get_location" -> sendLastLocation()
+            // While a pairing code is on screen nobody operates the phone remotely.
+            else -> if (!E2e.pairingActive()) handleCommand(msg)
         }
     }
 

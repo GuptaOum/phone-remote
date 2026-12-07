@@ -7,11 +7,12 @@ A browser and a phone can be **paired**. From then on, what passes between them 
 | Server can read what this dashboard and the phone send each other: files, typing, screenshots, live video | Yes | No | No |
 | Server can read the phone's location | Yes | No | No |
 | A hacked server can give the phone its own commands (open files, take screenshots, start a video of its own) | Yes | Yes | **No** |
-| AI agents (MCP) work | Yes | Yes | No |
+| AI agents work through the server's `/mcp` address | Yes | Yes | No |
+| AI agents work through the [encrypted helper](../agent/README.md) (needs pairing) | — | Yes | Yes |
 
-Pairing also ends plain location: the phone sends it only to paired browsers, so AI agents and browsers that are not paired no longer get it. Removing a browser stops all live video at once.
+Pairing also ends plain location: the phone sends it only to paired browsers, so the `/mcp` address and browsers that are not paired no longer get it. Removing a browser stops all live video at once.
 
-AI agents need the server to read the phone's answers, so that path cannot be end-to-end encrypted. **Private mode** is the choice between the two: while it is on, the phone refuses everything that is not encrypted.
+On the `/mcp` address the server runs the AI tools itself, so it reads what they send and receive. The [encrypted helper](../agent/README.md) runs the same tools on your computer instead: it pairs like a browser, and the server only relays. **Private mode** makes the phone refuse everything that is not encrypted, including the `/mcp` address.
 
 ## How it works
 
@@ -61,7 +62,7 @@ The server still sees how many files there are, their sizes and dates, and any f
 
 - **The dashboard's own code comes from the server.** A hacked server could send a page that leaks what you see. This is true of every web app; only an installed client would fix it.
 - **Who and when.** The server still sees that you are connected, message sizes and timing, and when a stream starts.
-- **Without Private mode**, the phone still obeys the server's ordinary (AI agent) commands, so a hacked server could use them to look at the phone.
+- **Without Private mode**, the phone still obeys the server's ordinary (`/mcp`) commands, so a hacked server could use them to look at the phone.
 - **Availability.** The server can always refuse to deliver.
 - **A stolen unlocked phone or computer**, or malware on either.
 
@@ -73,6 +74,7 @@ The design uses standard primitives but has not been reviewed by an outside cryp
 |---|---|
 | Browser | `client/src/e2e/` (`crypto.js` primitives, `channel.js` protocol, `store.js` keys) |
 | Phone | `E2eCrypto.java` primitives, `E2e.kt` protocol, keys and Private mode |
+| AI helper | `agent/` (uses the browser's `client/src/e2e/`) |
 | Server | `e2e` and `e2e_hs` in `server/src/services/signaling.js`: relay only |
 | Stored files | `client/src/e2e/vault.js`, `VaultCrypto.java` and `Vault.kt`, `/api/files/vault` in `server/src/routes/files.js` |
 

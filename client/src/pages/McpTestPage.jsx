@@ -124,8 +124,8 @@ export default function McpTestPage() {
   const failCount = results.filter((r) => r.status === 'fail').length;
   const executedCount = passCount + failCount;
   const mcpUrl = `${window.location.origin}/mcp`;
-  const limits = phoneInfo.privateMode ? 'Private mode is on, so AI agents cannot reach this phone. You can turn it off in the app.'
-    : e2e.required ? 'This phone is paired with a browser, so AI agents cannot see its location.' : '';
+  const limits = phoneInfo.privateMode ? 'Private mode is on, so agents using this address cannot reach this phone. The encrypted helper still works.'
+    : e2e.required ? 'This phone is paired, so agents using this address cannot see its location.' : '';
 
   return (
     <div className="page">
@@ -143,6 +143,10 @@ export default function McpTestPage() {
           <button className="btn" onClick={() => copyText(mcpUrl)}><Copy size={15} /> Copy</button>
         </div>
         <p className="muted">Add this address as a custom connector in your AI app, then sign in with this account.</p>
+        <p className="muted">
+          With this address the server can read what the agent and your phone send each other. For end-to-end
+          encryption, run the <a href="https://github.com/GuptaOum/phone-remote/tree/main/agent#readme" target="_blank" rel="noreferrer">encrypted helper</a> on your computer instead.
+        </p>
         {limits && <p className="note"><AlertCircle size={15} /> {limits}</p>}
       </section>
 

@@ -42,6 +42,7 @@ export class E2eChannel {
   #peer = null; #identity = null;
   #hello = null; #session = null; #ready = null;
   #tx = Promise.resolve(); #rx = Promise.resolve();
+  #name; #sealedIn;
   #timer = null; #pairTimer = null; #pair = null;
 
   /**
@@ -49,7 +50,9 @@ export class E2eChannel {
    * @param deliver   (message, bytes) decrypted from the phone
    * @param onChange  status or pairing changed
    */
-  constructor({ deviceId, send, deliver, onChange, store }) {
+  constructor({ deviceId, send, deliver, onChange, store, name, sealedIn = SEALED_IN }) {
+    this.#name = name;
+    this.#sealedIn = sealedIn;
     this.#deviceId = deviceId;
     this.#raw = send;
     this.#deliver = deliver;
@@ -191,7 +194,7 @@ export class E2eChannel {
 
     if (msg.sid !== session.sid) return;
     const { obj, bytes } = await session.open(msg.n, msg.box);
-    if (!SEALED_IN.has(obj.type)) return;
+    if (!this.#sealedIn.has(obj.type)) return;
     // The phone sends at most a few chunks ahead of these, so a fast phone
     // cannot pile a file up in the server's memory on its way to a slow tab.
     if (obj.type === 'pf_chunk') this.transmit({ type: 'pf_chunk_ack', id: obj.id, index: obj.index });
@@ -252,7 +255,7 @@ export class E2eChannel {
     clearTimeout(this.#pairTimer);
     this.#raw({
       type: 'e2e_hs', step: 'pair_reveal', pid: pair.pid,
-      id: toBase64(this.#identity.pub), nonce: toBase64(pair.nonce), name: browserName(),
+      id: toBase64(this.#identity.pub), nonce: toBase64(pair.nonce), name: this.#name || browserName(),
     });
     this.#setPairing({ step: 'compare', code });
   }

@@ -10,10 +10,10 @@ const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { z } = require('zod');
 
-const db = require('../services/db');
-const { authenticate, requireHeaderAuth } = require('../middleware/auth');
+const { db, signaling, auth } = require('../services/mcpDeps');
+const authenticate = (token) => auth.authenticate(token);
+const requireHeaderAuth = (req, res, next) => auth.requireHeaderAuth(req, res, next);
 const { isBlockedIp, isBlockedLiteralHost } = require('../services/urlGuard');
-const signaling = require('../services/signaling');
 const { acquireSlot, storeDownload, TOTAL_TIMEOUT_MS } = require('../services/transferLimits');
 const { compactNodes, formatTree } = require('../services/uiTreeCompact');
 const { humanSize, selectPage, wantDetails, mediaNames, formatFileList } = require('../services/fileList');
