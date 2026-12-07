@@ -133,7 +133,7 @@ class _EncryptionScreenState extends State<EncryptionScreen> {
               title: const Text('Private mode'),
               subtitle: const Text(
                   'Refuse everything that is not end-to-end encrypted. '
-                  'Claude and other AI agents cannot use this phone while it is on.',
+                  'AI agents can then use this phone only through the encrypted helper.',
                   style: TextStyle(color: _muted, fontSize: 12.5)),
             ),
           ]),

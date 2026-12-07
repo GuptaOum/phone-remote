@@ -274,7 +274,7 @@ function isLocationSealed(userId, deviceId) {
   return !!getPhoneSocket(userId, deviceId, 'e2e1')?.locationSealed;
 }
 
-const PRIVATE_MESSAGE = 'This phone is in Private mode, so only browsers paired with it can control it and AI agents cannot. Ask the user to turn Private mode off in the phone app (the lock at the top) if they want you to use it.';
+const PRIVATE_MESSAGE = 'This phone is in Private mode, so only paired browsers and the encrypted helper can control it, not this connector. Ask the user to turn Private mode off in the phone app (the lock at the top) if they want you to use it.';
 
 // Live presence — used by GET /api/devices
 const presence = {
