@@ -141,7 +141,7 @@ Then just say *"run my good night routine"*, or schedule it.
 - **Live screen and camera** in the browser, with touch control. Fast and smooth, up to 60 fps.
 - **File manager** in the browser: browse the phone, drag and drop to upload, download.
 - **Works anywhere.** Phone and computer don't need to be on the same Wi-Fi, and the stream keeps going when the phone switches from Wi-Fi to mobile data.
-- **End-to-end encryption.** Pair your browser with your phone and the server can no longer read what they send each other, or your location. Private mode also blocks every other way in. Files you keep in Server storage are locked with a password only you know. [How it works](docs/E2EE.md).
+- **End-to-end encryption.** Pair your browser with your phone and the server can no longer read what they send each other, or your location. AI agents can be encrypted too, with the [optional helper](#encrypted-option-end-to-end). Private mode blocks everything that is not encrypted. Files you keep in Server storage are locked with a password only you know. [How it works](docs/E2EE.md).
 - **Runs in the background.** Close the app and everything keeps working.
 - **Safe by default.** Agents only see the phones of the account that approved them, and risky actions (uninstall, clear data) are marked so your agent asks first.
 
@@ -269,11 +269,33 @@ codex mcp login phone-remote
 
 **Any other MCP client:** point it at `https://65-1-96-152.sslip.io/mcp`.
 
-**Want it end-to-end encrypted?** With the address above, the server can read
-what your agent and phone send each other. The optional
-[encrypted helper](agent/README.md) runs the same tools on your computer, so
-the server only passes sealed messages. It needs Node and pairing, and works
-with AI apps on your computer only.
+### Encrypted option (end-to-end)
+
+With the address above, the server runs the tools, so it can read what your
+agent and phone send each other. The optional **encrypted helper** runs the same
+tools on your own computer, and the server only passes sealed messages along.
+
+You need [Node.js](https://nodejs.org) 22 or newer and the latest app on the
+phone.
+
+```bash
+git clone https://github.com/GuptaOum/phone-remote
+cd phone-remote/server
+npm install --omit=dev
+cd ..
+node agent/index.mjs login
+node agent/index.mjs pair
+claude mcp add phone-remote-private -- node /full/path/phone-remote/agent/index.mjs
+```
+
+For `pair`, tap the lock at the top of the app, choose *Pair a browser*, and
+check that both screens show the same six-digit code. The last line is for
+Claude Code; [other AI apps](agent/README.md) take the same command in their
+config file. Then switch off the server-address connector in that app, so the
+agent uses only the encrypted one.
+
+It works with AI apps on your computer only, not claude.ai on the web or phone.
+The AI company still sees everything the agent reads.
 
 ---
 
@@ -314,6 +336,9 @@ even when the phone is locked. So:
 1. Use a **strong, unique password** for your account.
 2. Only connect AI tools you trust, and remove the ones you don't use.
 3. Lost your phone or PC? **Remove the device** from the dashboard to cut it off immediately.
+4. Don't want the server to read what your agent sees? Use the
+   [encrypted helper](#encrypted-option-end-to-end). It keeps its sign-in and
+   keys in `~/.phone-remote/agent.json`, so keep that file to yourself.
 
 The skill tells agents to ask before sending messages or deleting anything. See the
 [privacy policy](PRIVACY.md).
