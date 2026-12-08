@@ -21,6 +21,7 @@ object E2e {
     const val SEALED_SDP = "e2e1:"
     private const val TAG = "PhoneRemote"
     private const val PAIR_WINDOW_MS = 180_000L
+    private const val PAIR_TRIES = 3 // for typing mistakes
     private const val MAX_SESSIONS = 16
     private val ID = Regex("[0-9a-f]{32}")
 
@@ -128,7 +129,7 @@ object E2e {
             return type in PLAIN_WATCH && (type != "rtc_offer" || sealedOffer) && sessions.values.any { it.confirmed }
         }
         // While the code is on screen nobody may operate the phone remotely:
-        // a dishonest server could otherwise press "They match" itself.
+        // a dishonest server must not be able to type the code and accept it.
         if (pairingActive()) return type in PLAIN_WATCH || type.startsWith("pf_")
         return true
     }
@@ -255,6 +256,7 @@ object E2e {
         var browserPub: ByteArray? = null
         var name = ""
         var code = ""
+        var wrong = 0
         var reason = ""
         var send: ((String, JSONObject.() -> Unit) -> Unit)? = null
     }
@@ -289,19 +291,24 @@ object E2e {
         pair = Pair()
     }
 
+    /** `typed` is the code the user read from the browser. True when it paired. */
     @Synchronized
-    fun pairConfirm(match: Boolean) {
-        if (pairState() != PairState.COMPARE) return
+    fun pairConfirm(typed: String): Boolean {
+        if (pairState() != PairState.COMPARE) return false
         val p = pair
-        if (!match) {
-            p.send?.invoke("error") { put("reason", "rejected") }
-            return failPairing("mismatch")
+        if (typed != p.code) {
+            if (++p.wrong >= PAIR_TRIES) {
+                p.send?.invoke("error") { put("reason", "rejected") }
+                failPairing("mismatch")
+            }
+            return false
         }
         val pub = p.browserPub!!
         peers[b64(E2eCrypto.keyId(pub))] = Peer(pub, p.name, System.currentTimeMillis())
         savePeers()
         p.send?.invoke("pair_done") {}
         pair = Pair().apply { state = PairState.DONE; name = p.name }
+        return true
     }
 
     @Synchronized
@@ -327,7 +334,6 @@ object E2e {
         return mapOf(
             "private" to isPrivate,
             "state" to state.name.lowercase(java.util.Locale.ROOT),
-            "code" to pair.code,
             "name" to pair.name,
             "reason" to pair.reason,
             "peers" to peers.map { (bid, p) ->

@@ -22,6 +22,8 @@ class _EncryptionScreenState extends State<EncryptionScreen> {
 
   Timer? _poll;
   Map<String, dynamic> _status = const {};
+  final _code = TextEditingController();
+  bool _wrong = false;
 
   @override
   void initState() {
@@ -33,6 +35,7 @@ class _EncryptionScreenState extends State<EncryptionScreen> {
   @override
   void dispose() {
     _poll?.cancel();
+    _code.dispose();
     _ch.invokeMethod('e2ePairCancel'); // leaving the screen ends pairing
     super.dispose();
   }
@@ -51,6 +54,19 @@ class _EncryptionScreenState extends State<EncryptionScreen> {
     } catch (_) {}
     await _refresh();
     return r;
+  }
+
+  Future<void> _startPairing() {
+    _code.clear();
+    _wrong = false;
+    return _call('e2ePairStart');
+  }
+
+  Future<void> _submitCode() async {
+    if (_code.text.length != 6) return;
+    final ok = await _call<bool>('e2ePairConfirm', {'code': _code.text});
+    _code.clear();
+    if (mounted) setState(() => _wrong = ok != true);
   }
 
   Future<bool> _ask(String title, String body, String yes) async =>
@@ -153,24 +169,36 @@ class _EncryptionScreenState extends State<EncryptionScreen> {
           _button('Cancel', () => _call('e2ePairCancel'), primary: false),
         ];
       case 'compare':
-        final code = '${_status['code']}';
         return [
-          _title('Does ${_status['name']} show this code?'),
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text('${code.substring(0, 3)} ${code.substring(3)}',
-                  style: const TextStyle(fontSize: 42, fontWeight: FontWeight.bold, letterSpacing: 4)),
+          _title('Type the code shown on ${_status['name']}'),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: TextField(
+              controller: _code,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              maxLength: 6,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold, letterSpacing: 8),
+              decoration: const InputDecoration(counterText: ''),
+              onSubmitted: (_) => _submitCode(),
             ),
           ),
-          _text('If the codes are different, someone may be intercepting the connection.'),
-          _button('They match', () => _call('e2ePairConfirm', {'match': true})),
-          _button('They are different', () => _call('e2ePairConfirm', {'match': false}), primary: false),
+          if (_wrong)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 10),
+              child: Text('That is not the code. Check the browser and type it again.',
+                  style: TextStyle(color: _red)),
+            ),
+          _text('Only type a code you can see on your own screen. Never one that someone sends or reads to you.'),
+          _button('Pair', _submitCode),
+          _button('Cancel', () => _call('e2ePairCancel'), primary: false),
         ];
       case 'done':
         return [
           _title('Paired with ${_status['name']}', color: _green),
-          _text('Tap “They match” in the browser too, if you have not yet.'),
+          _text('Now press “My phone says paired” in the browser, if you have not yet.'),
           _button('Done', () => _call('e2ePairCancel'), primary: false),
         ];
       case 'failed':
@@ -179,18 +207,18 @@ class _EncryptionScreenState extends State<EncryptionScreen> {
           _text(switch (_status['reason']) {
             'timeout' => 'It took too long. Try again.',
             'cancelled' => 'Pairing was cancelled in the browser.',
-            'mismatch' => 'The codes were different, so nothing was paired. Try again; if it keeps happening, do not trust this connection.',
+            'mismatch' => 'The code was wrong three times, so nothing was paired. If you typed it exactly as shown, do not trust this connection.',
             'tampered' => 'The browser’s answer was altered on the way, so it was refused.',
             _ => 'Something went wrong. Try again.',
           }),
-          _button('Try again', () => _call('e2ePairStart')),
+          _button('Try again', _startPairing),
         ];
       default:
         return [
           _title('End-to-end encryption'),
           _text('Pair a browser, and what passes between it and this phone (files, taps, typing, location, '
               'live video) can be read only by the two of them, not by the server.'),
-          _button('Pair a browser', () => _call('e2ePairStart')),
+          _button('Pair a browser', _startPairing),
         ];
     }
   }

@@ -38,7 +38,7 @@ Pair with the phone (once). Open the app, tap the lock at the top and choose *Pa
 node agent/index.mjs pair
 ```
 
-Check that both screens show the same six-digit code before you confirm.
+Type the six-digit code from your computer into the phone.
 
 ## Add it to your AI app
 

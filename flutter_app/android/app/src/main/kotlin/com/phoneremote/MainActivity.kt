@@ -201,9 +201,9 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 "e2ePairConfirm" -> {
-                    E2e.pairConfirm(call.argument<Boolean>("match") == true)
-                    ConnectionForegroundService.instance?.onBrowserPaired()
-                    result.success(null)
+                    val paired = E2e.pairConfirm(call.argument<String>("code") ?: "")
+                    if (paired) ConnectionForegroundService.instance?.onBrowserPaired()
+                    result.success(paired)
                     return@setMethodCallHandler
                 }
                 "e2ePairCancel" -> {

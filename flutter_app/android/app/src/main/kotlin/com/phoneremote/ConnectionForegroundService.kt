@@ -543,6 +543,11 @@ class ConnectionForegroundService : Service() {
                 sendLastLocation()
             }
             "get_location" -> sendLastLocation()
+            // The browser removed the pairing. Sealed, so only it can say so.
+            "unpair" -> {
+                E2e.remove(s.bid)
+                onBrowserRemoved()
+            }
             // While a pairing code is on screen nobody operates the phone remotely.
             else -> if (!E2e.pairingActive()) handleCommand(msg)
         }

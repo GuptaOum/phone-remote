@@ -35,6 +35,9 @@
 .e2e-badge:hover { background: var(--bg2); }
 .e2e-badge.wait svg { color: var(--amber); }
 .e2e-badge.bad { color: var(--red); }
+.notice { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 16px 0; padding: 10px 14px; border: 1px solid var(--amber); border-radius: 10px; }
+.notice svg { color: var(--amber); flex: none; }
+.notice span { flex: 1; min-width: 220px; }
 .e2e-code {
   font-size: 34px; font-weight: 600; letter-spacing: 4px; text-align: center; font-variant-numeric: tabular-nums;
   background: var(--bg3); border-radius: var(--radius); padding: 12px; margin-bottom: 12px;

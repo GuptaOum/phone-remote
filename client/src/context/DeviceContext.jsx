@@ -323,6 +323,10 @@ export function DeviceProvider({ children }) {
     setEpoch((n) => n + 1);
   }, []);
 
+  // The phone is there, but refuses this browser's encrypted line.
+  const notApproved = e2e.required && e2e.status === 'failed'
+    && (e2e.reason === 'unknown_browser' || e2e.reason === 'lost_key');
+
   const getRtcConfig = useCallback(() => ({ iceServers: iceServersRef.current }), []);
 
   // Add message listener for specific pages
@@ -352,6 +356,7 @@ export function DeviceProvider({ children }) {
         confirmPairing,
         cancelPairing,
         unpair,
+        notApproved,
       }}
     >
       {children}

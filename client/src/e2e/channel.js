@@ -244,6 +244,10 @@ export class E2eChannel {
   async #onPairing(msg) {
     const pair = this.#pair;
     if (msg.step === 'error') return this.#failPairing(msg.reason);
+    // Only a hint for the button: the server could fake it, so the user still confirms.
+    if (msg.step === 'pair_done' && this.pairing?.step === 'compare') {
+      return this.#setPairing({ ...this.pairing, accepted: true });
+    }
     // Only the first answer counts: a second could steer the code.
     if (msg.step !== 'pair_key' || pair.phonePub) return;
     pair.phonePub = fromBase64(msg.id);
@@ -260,7 +264,7 @@ export class E2eChannel {
     this.#setPairing({ step: 'compare', code });
   }
 
-  /** The user says both screens show the same code. */
+  /** The user says the phone accepted the code. */
   async confirmPairing() {
     const pair = this.#pair;
     if (!pair?.phonePub) return;
@@ -276,7 +280,11 @@ export class E2eChannel {
     this.#setPairing(null);
   }
 
-  unpair() { return this.#store.forgetPeer(this.#deviceId); }
+  /** Forget the phone. If the line is up, tell it to forget this browser too. */
+  async unpair() {
+    if (this.transmit({ type: 'unpair' })) await this.#tx;
+    await this.#store.forgetPeer(this.#deviceId);
+  }
 }
 
 function browserName() {

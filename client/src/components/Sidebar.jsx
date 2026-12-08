@@ -36,12 +36,12 @@ export function Sidebar() {
 }
 
 function DeviceBlock() {
-  const { devices, selectedDeviceId, setSelectedDeviceId, wsStatus, phoneOnline } = useDevice();
+  const { devices, selectedDeviceId, setSelectedDeviceId, wsStatus, phoneOnline, notApproved } = useDevice();
   const device = devices.find((d) => d.id === selectedDeviceId);
   const status = !device ? 'Not connected'
     : wsStatus === 'connecting' ? 'Connecting…'
     : wsStatus !== 'connected' ? 'Disconnected'
-    : phoneOnline ? 'Online' : 'Offline';
+    : phoneOnline ? 'Online' : notApproved ? 'Not paired' : 'Offline';
 
   return (
     <div className="device">

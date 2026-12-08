@@ -289,7 +289,7 @@ claude mcp add phone-remote-private -- node /full/path/phone-remote/agent/index.
 ```
 
 For `pair`, tap the lock at the top of the app, choose *Pair a browser*, and
-check that both screens show the same six-digit code. The last line is for
+type the six-digit code from your computer into the phone. The last line is for
 Claude Code; [other AI apps](agent/README.md) take the same command in their
 config file. Then switch off the server-address connector in that app, so the
 agent uses only the encrypted one.

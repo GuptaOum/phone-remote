@@ -57,7 +57,10 @@ export class SimPhone {
     }
   }
 
-  async confirm() { this.peers.set(await keyId(this.pair.pub), this.pair.pub); }
+  async confirm() {
+    this.peers.set(await keyId(this.pair.pub), this.pair.pub);
+    this.send({ type: 'e2e_hs', step: 'pair_done', pid: this.pair.pid, to: this.pair.from });
+  }
   async seal(obj, bytes) {
     this.send({ type: 'e2e', to: this.tab, sid: this.session.sid, ...await this.session.seal(obj, bytes) });
   }

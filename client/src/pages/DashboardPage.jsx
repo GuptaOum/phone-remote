@@ -20,7 +20,7 @@ const nameOf = (d) => d.name || d.model || 'Android phone';
 
 export default function DashboardPage() {
   const { api, email } = useAuth();
-  const { devices, selectedDeviceId, setSelectedDeviceId, refreshDevices, phoneOnline, sendRaw } = useDevice();
+  const { devices, selectedDeviceId, setSelectedDeviceId, refreshDevices, phoneOnline, notApproved, sendRaw } = useDevice();
   const [refreshing, setRefreshing] = useState(false);
   const device = devices.find((d) => d.id === selectedDeviceId);
 
@@ -70,7 +70,7 @@ export default function DashboardPage() {
       <div className="page-head">
         <div>
           <h1>{nameOf(device)}</h1>
-          <p>{phoneOnline ? 'Connected and ready' : `Offline. Last seen ${timeAgo(device.last_seen)}.`}</p>
+          <p>{phoneOnline ? 'Connected and ready' : notApproved ? 'Online, but not paired with this browser.' : `Offline. Last seen ${timeAgo(device.last_seen)}.`}</p>
         </div>
         <Menu className="more" label="More" button={<Ellipsis size={18} />}>
           <button onClick={refresh}><RefreshCw size={15} /> Refresh</button>
@@ -87,7 +87,7 @@ export default function DashboardPage() {
       <section className="find">
         <div>
           <h2>Can’t find your phone?</h2>
-          <p>{phoneOnline ? 'Make it ring, even on silent, or blink its light.' : 'You can ring it when it is back online.'}</p>
+          <p>{phoneOnline ? 'Make it ring, even on silent, or blink its light.' : notApproved ? 'You can ring it once this browser is paired again.' : 'You can ring it when it is back online.'}</p>
         </div>
         <button className="btn" disabled={!phoneOnline} onClick={() => { if (sendRaw({ type: 'ring' })) toast('Ringing your phone'); }}>
           <BellRing size={16} /> Ring

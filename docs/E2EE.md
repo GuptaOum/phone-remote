@@ -10,7 +10,7 @@ A browser and a phone can be **paired**. From then on, what passes between them 
 | AI agents work through the server's `/mcp` address | Yes | Yes | No |
 | AI agents work through the [encrypted helper](../agent/README.md) (needs pairing) | — | Yes | Yes |
 
-Pairing also ends plain location: the phone sends it only to paired browsers, so the `/mcp` address and browsers that are not paired no longer get it. Removing a browser stops all live video at once.
+Pairing also ends plain location: the phone sends it only to paired browsers, so the `/mcp` address and browsers that are not paired no longer get it. Removing a browser stops all live video at once. Removing the pairing in the dashboard also removes that browser from the phone, if the two are connected then.
 
 On the `/mcp` address the server runs the AI tools itself, so it reads what they send and receive. The [encrypted helper](../agent/README.md) runs the same tools on your computer instead: it pairs like a browser, and the server only relays. **Private mode** makes the phone refuse everything that is not encrypted, including the `/mcp` address.
 
@@ -20,7 +20,7 @@ Only standard building blocks, built into the browser (WebCrypto) and Android (J
 
 **Keys.** Each browser and each phone makes one long-term key pair. The browser's private key is non-extractable (IndexedDB); the phone's is stored encrypted under a key held by the Android Keystore.
 
-**Pairing.** Both screens show a six-digit code, and the user checks that they match.
+**Pairing.** The browser shows a six-digit code, and the user types it into the phone. The phone accepts only if it worked out the same code, and never shows it, so it cannot be accepted without looking.
 
 ```mermaid
 sequenceDiagram
@@ -32,10 +32,10 @@ sequenceDiagram
     P->>B: phone key, nonce P
     B->>P: browser key, nonce B
     Note over B,P: code = H(device, both keys, both nonces) mod 1,000,000
-    Note over B,P: the user compares and confirms on both
+    Note over B,P: the user types the browser's code into the phone, then confirms in the browser
 ```
 
-A server that swaps the keys makes the codes differ. It cannot search for keys that give equal codes, because the browser commits to its key and nonce before the phone reveals its own, and the phone allows one attempt each time the user starts pairing. That leaves a one-in-a-million guess. While pairing is open, the phone ignores remote taps, so the server cannot press "They match" itself.
+A server that swaps the keys makes the codes differ. It cannot search for keys that give equal codes, because the browser commits to its key and nonce before the phone reveals its own, and the phone allows one attempt each time the user starts pairing. That leaves a one-in-a-million guess. While pairing is open, the phone ignores remote taps, so the server cannot type the code itself.
 
 **Session.** Every connection makes fresh one-time keys. The session keys come from four ECDH results (long-term and one-time keys of both sides, the same shape as Noise KK). The long-term keys prove who is there; the one-time keys mean that a key stolen later does not open recorded traffic.
 

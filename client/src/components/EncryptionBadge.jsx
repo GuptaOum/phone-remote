@@ -4,7 +4,7 @@ import { useDevice } from '../context/DeviceContext';
 
 const FAILED = {
   wrong_key: 'The device that answered is not the phone you paired with. Nothing was sent. If you reinstalled the app, remove this pairing and pair again. Otherwise, do not continue.',
-  unknown_browser: 'The phone has not approved this browser. If its screen still shows the code, tap “They match” there. Otherwise remove this pairing and pair again.',
+  unknown_browser: 'The phone has not approved this browser. If it is still asking for the code, type it there. Otherwise remove this pairing and pair again.',
   no_answer: 'The phone did not answer. Trying again…',
   no_session: 'Reconnecting securely…',
   unsupported: 'The app on this phone is too old for encryption, or it is offline. Trying again…',
@@ -16,11 +16,31 @@ const PAIR_FAILED = {
   not_pairing: 'The phone is not waiting to pair. Open the app, tap the lock at the top, then “Pair a browser”, and try again.',
   unsupported: 'The phone is offline, or its app is too old for encryption. Install the latest app from /phone-remote.apk',
   no_answer: 'The phone did not answer. Keep the app open on “Pair a browser” and try again.',
-  rejected: 'Pairing was cancelled on the phone.',
+  rejected: 'The phone did not accept: pairing was cancelled there, or the code typed was wrong.',
   busy: 'The phone is already pairing with another browser. Start again on the phone.',
   offline: 'This page is not connected. Try again in a moment.',
   no_key: FAILED.no_key,
 };
+
+const OPEN_PAIRING = 'open-pairing';
+
+/** Shown on every page while the phone refuses this browser: nothing gets through. */
+export function NotPairedNotice() {
+  const { notApproved, unpair } = useDevice();
+  if (!notApproved) return null;
+  const again = async () => {
+    if (!window.confirm('Remove the old pairing and pair again? Until you finish pairing, this browser is not end-to-end encrypted.')) return;
+    await unpair();
+    window.dispatchEvent(new Event(OPEN_PAIRING));
+  };
+  return (
+    <div className="notice" role="alert">
+      <ShieldAlert size={18} />
+      <span>Your phone is online, but it does not recognise this browser, so nothing is being sent to it.</span>
+      <button className="btn primary" onClick={again}>Pair again</button>
+    </div>
+  );
+}
 
 /** Is the line to this phone encrypted? Click it to pair. */
 export function EncryptionBadge() {
@@ -28,6 +48,13 @@ export function EncryptionBadge() {
   const dialogRef = useRef(null);
   const titleId = useId();
   const { status, required, reason, pairing } = e2e;
+
+  // The banner on the page opens this dialog too.
+  useEffect(() => {
+    const open = () => { if (!dialogRef.current?.open) dialogRef.current?.showModal(); };
+    window.addEventListener(OPEN_PAIRING, open);
+    return () => window.removeEventListener(OPEN_PAIRING, open);
+  }, []);
 
   // The dialog element keeps its own open state; pairing must end with it.
   useEffect(() => {
@@ -46,7 +73,8 @@ export function EncryptionBadge() {
     : { cls: 'off', Icon: LockOpen, label: 'Not encrypted' };
 
   const removePairing = () => {
-    if (window.confirm('Remove this pairing? This browser will talk to the phone without end-to-end encryption until you pair again.')) unpair();
+    const stays = status === 'on' ? '' : ' The phone cannot be told right now, so remove this browser in the app too.';
+    if (window.confirm(`Remove this pairing? This browser will talk to the phone without end-to-end encryption until you pair again.${stays}`)) unpair();
   };
 
   return (
@@ -73,12 +101,14 @@ export function EncryptionBadge() {
           </>
         ) : pairing?.step === 'compare' ? (
           <>
-            <p>Check that your phone shows this same code:</p>
+            <p>Type this code into your phone:</p>
             <div className="e2e-code" aria-live="polite">{pairing.code.slice(0, 3)} {pairing.code.slice(3)}</div>
-            <p>If it matches, tap “They match” on the phone <strong>and</strong> here. If it does not, someone may be intercepting the connection.</p>
+            <p>When the phone says it is paired, press Finish. If it refuses a correctly typed code, someone may be intercepting the connection.</p>
             <div className="actions">
-              <button className="btn" onClick={cancelPairing}>It’s different</button>
-              <button className="btn primary" onClick={confirmPairing}>They match</button>
+              <button className="btn" onClick={cancelPairing}>Cancel</button>
+              <button className="btn primary" onClick={confirmPairing} disabled={!pairing.accepted}>
+                {pairing.accepted ? 'Finish' : 'Waiting for the phone…'}
+              </button>
             </div>
           </>
         ) : pairing?.step === 'waiting' ? (
@@ -95,7 +125,7 @@ export function EncryptionBadge() {
             <ol>
               <li>Open the app on your phone and tap the <strong>lock</strong> at the top.</li>
               <li>Tap <strong>Pair a browser</strong> there, then <strong>Pair</strong> here.</li>
-              <li>Check that both show the same code.</li>
+              <li>Type the code shown here into the phone.</li>
             </ol>
             <div className="actions">
               <button className="btn" onClick={() => dialogRef.current?.close()}>Close</button>

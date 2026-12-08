@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { useDevice } from './context/DeviceContext';
+import { NotPairedNotice } from './components/EncryptionBadge';
 import { Sidebar } from './components/Sidebar';
 import { Toaster } from './components/ui';
 import './App.css';
@@ -30,6 +31,7 @@ function ProtectedLayout() {
     <div className="app">
       <Sidebar />
       <main className="main">
+        <NotPairedNotice />
         <Outlet />
       </main>
       <Toaster />

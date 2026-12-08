@@ -93,7 +93,7 @@ async function pair() {
   await phone.channel.startPairing();
   const code = await compared;
   console.error(`\n    ${code}\n`);
-  const yes = (await ask(rl, 'Does the phone show the same code? Confirm on the phone, then type y here: ')).toLowerCase();
+  const yes = (await ask(rl, 'Type this code into your phone. When it says it is paired, type y here: ')).toLowerCase();
   rl.close();
   if (yes === 'y' || yes === 'yes') {
     await phone.channel.confirmPairing();

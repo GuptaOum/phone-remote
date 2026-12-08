@@ -71,7 +71,7 @@ function saveBlob(blob, name) {
 
 export default function FilesPage() {
   const { token, api } = useAuth();
-  const { selectedDeviceId, phoneOnline, sendRaw, addListener, e2e } = useDevice();
+  const { selectedDeviceId, phoneOnline, notApproved, sendRaw, addListener, e2e } = useDevice();
 
   // 'phone' = the phone's files, 'storage' = encrypted files kept on the server
   const [activeTab, setActiveTab] = useState(() =>
@@ -682,7 +682,9 @@ export default function FilesPage() {
         <div className="files-list">
           {onPhone ? (
             !selectedDeviceId ? <NoPhone />
-              : !phoneOnline ? <Empty icon={Smartphone} title="The phone is offline">Open the app on the phone to connect it.</Empty>
+              : !phoneOnline ? (notApproved
+                ? <Empty icon={Smartphone} title="This browser is not paired">Pair it again to see the phone’s files.</Empty>
+                : <Empty icon={Smartphone} title="The phone is offline">Open the app on the phone to connect it.</Empty>)
               : (
                 <>
                   {phonePath === PHONE_ROOT && !search && (

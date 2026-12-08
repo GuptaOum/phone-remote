@@ -72,7 +72,9 @@ test('pairing shows the same six digits on both, then everything private is seal
   await w.pair();
   assert.match(w.ch.pairing.code, /^\d{6}$/);
   assert.strictEqual(w.ch.pairing.code, w.phone.code);
+  assert.ok(!w.ch.pairing.accepted, 'not before the phone accepts');
   await w.phone.confirm();
+  await until(() => w.ch.pairing.accepted, 'the phone said it accepted');
   await w.ch.confirmPairing();
   await w.open();
   assert.strictEqual(w.ch.required, true);
@@ -152,4 +154,15 @@ test('messages the server replays, alters or makes up are dropped', async (t) =>
   await w.phone.seal({ type: 'location', lat: 2 });
   await until(() => w.got.length >= 2, 'second');
   assert.deepStrictEqual(w.got.map((m) => m.lat), [1, 2]);
+});
+
+test('removing the pairing tells the phone, sealed', async (t) => {
+  const w = await paired();
+  t.after(() => w.ch.close());
+  await w.connect();
+  w.wire.length = 0;
+  await w.ch.unpair();
+  await until(() => w.phone.opened.some((m) => m.type === 'unpair'), 'unpair');
+  assert.doesNotMatch(JSON.stringify(w.wire), /unpair/);
+  assert.strictEqual(w.store.marked('dev1'), false);
 });
