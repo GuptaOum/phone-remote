@@ -3,6 +3,9 @@ import { useAuth } from './AuthContext';
 import { E2eChannel } from '../e2e/channel';
 import { store as e2eStore } from '../e2e/store';
 
+// What an unpaired browser may still ask for: enough to find a lost phone nearby.
+const UNPAIRED_OK = new Set(['ring', 'flash']);
+
 const DeviceContext = createContext(null);
 
 // The server answers {type:'ping'} with a pong and streams frames constantly,
@@ -25,6 +28,7 @@ export function DeviceProvider({ children }) {
   const [screenSize, setScreenSize] = useState({ width: 1080, height: 1920 });
   const [lastLocation, setLastLocation] = useState(null);
   // End-to-end encryption with the selected phone, for the header badge.
+  const [pairKnown, setPairKnown] = useState(null); // device whose pairing has been read
   const [e2e, setE2e] = useState({ status: 'off', required: false, reason: null, pairing: null });
   const [phoneInfo, setPhoneInfo] = useState({ e2e: false, privateMode: false });
   const [epoch, setEpoch] = useState(0); // bump to reconnect after pairing changes
@@ -281,6 +285,7 @@ export function DeviceProvider({ children }) {
     // be sent in the clear.
     channel.load().then(() => {
       if (!active) return;
+      setPairKnown(selectedDeviceId);
       window.addEventListener('online', handleOnline);
       connect();
     });
@@ -304,6 +309,7 @@ export function DeviceProvider({ children }) {
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
     if (channelRef.current?.required) return channelRef.current.transmit(obj, bytes);
+    if (!UNPAIRED_OK.has(obj.type)) return false;
     ws.send(JSON.stringify(obj));
     return true;
   }, []);
@@ -326,6 +332,10 @@ export function DeviceProvider({ children }) {
   // The phone is there, but refuses this browser's encrypted line.
   const notApproved = e2e.required && e2e.status === 'failed'
     && (e2e.reason === 'unknown_browser' || e2e.reason === 'lost_key');
+
+  // This browser may use a phone only once the two have shared a code.
+  const paired = !!selectedDeviceId && e2e.required;
+  const needsPairing = !!selectedDeviceId && !e2e.required && pairKnown === selectedDeviceId;
 
   const getRtcConfig = useCallback(() => ({ iceServers: iceServersRef.current }), []);
 
@@ -357,6 +367,8 @@ export function DeviceProvider({ children }) {
         cancelPairing,
         unpair,
         notApproved,
+        paired,
+        needsPairing,
       }}
     >
       {children}

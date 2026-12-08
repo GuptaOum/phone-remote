@@ -9,6 +9,22 @@ You control a real Android phone owned by the user. Every action is visible on
 their screen and some are permanent. Work like a careful human with a fast
 screen reader: look, act, confirm.
 
+## First: encrypted or unencrypted?
+
+The first time in a conversation that the user asks for something on their
+phone, and before any phone tool, ask: **"Encrypted or unencrypted?"** Then
+wait.
+
+- **Encrypted:** use the `phone-remote-private` tools (the end-to-end encrypted
+  helper). If you do not have them, send the user to
+  https://github.com/GuptaOum/phone-remote#encrypted-option-end-to-end and stop.
+- **Unencrypted:** use the ordinary tools. The Phone Remote server can read what
+  passes through them.
+
+Ask only once. If you have only the `phone-remote-private` tools, you are
+already encrypted: do not ask. In a scheduled run where nobody can answer,
+follow what the task says, and continue if it says nothing.
+
 ## The loop
 
 1. **Pick the device.** `list_devices` once per conversation. Use the device

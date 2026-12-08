@@ -163,7 +163,7 @@ async function serve() {
 
   const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
   const transport = new StdioServerTransport();
-  const server = createPhoneRemoteServer();
+  const server = createPhoneRemoteServer({ encrypted: true });
   await server.connect(transport);
   const handle = transport.onmessage;
   const authInfo = { userId: 'me', email: config.email, baseUrl: `http://127.0.0.1:${links.address().port}` };

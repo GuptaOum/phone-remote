@@ -359,6 +359,14 @@ function scrollGesture(direction, amount) {
   }
 }
 
+// The user chooses, once per conversation, whether this unencrypted route will do.
+const ASK_ENCRYPTION = 'This connector is NOT end-to-end encrypted: the Phone Remote server can read the screens, files and typing that pass through it. '
+  + 'The first time in a conversation that the user asks for something on their phone, before calling any of these tools, ask them: "Encrypted or unencrypted?" and wait for the answer. '
+  + 'Unencrypted: continue with these tools and do not ask again. '
+  + 'Encrypted: use the phone-remote-private tools if you have them; if you do not, give them https://github.com/GuptaOum/phone-remote#encrypted-option-end-to-end and do not use these tools. '
+  + 'In a scheduled run where nobody can answer, follow what the task says, and continue if it says nothing.';
+const IS_ENCRYPTED = 'This connector is end-to-end encrypted. If you also have an unencrypted phone-remote connector, use this one.';
+
 // Guidance every MCP client receives on connect (the `instructions` field).
 const SERVER_INSTRUCTIONS = [
   'Phone Remote operates real Android phones linked to the signed-in account.',
@@ -448,10 +456,10 @@ const SETTINGS_APP_PAGES = new Set([
  * Creates an McpServer instance with all phone-remote tools registered
  * (registerTool with titles and annotations; input schemas in Zod).
  */
-function createPhoneRemoteServer() {
+function createPhoneRemoteServer({ encrypted = false } = {}) {
   const server = new McpServer(
     { name: 'phone-remote', title: 'Phone Remote', version: SERVER_VERSION },
-    { instructions: SERVER_INSTRUCTIONS }
+    { instructions: `${encrypted ? IS_ENCRYPTED : ASK_ENCRYPTION} ${SERVER_INSTRUCTIONS}` }
   );
   const offline = () => textResult('Device is offline.', true);
   const tool = (name, description, inputSchema, handler) => server.registerTool(name, {
@@ -476,7 +484,8 @@ function createPhoneRemoteServer() {
   // 1. list_devices
   tool(
     'list_devices',
-    'List the Android phones linked to this account, with online/offline status and (when online) live screen resolution.',
+    'List the Android phones linked to this account, with online/offline status and (when online) live screen resolution.'
+      + (encrypted ? '' : ' Not end-to-end encrypted: the first time in a conversation, ask the user "Encrypted or unencrypted?" before calling this.'),
     {},
     async (_args, { authInfo }) => {
       const devices = await db.listDevices(authInfo.userId);

@@ -29,7 +29,7 @@ export function NotPairedNotice() {
   const { notApproved, unpair } = useDevice();
   if (!notApproved) return null;
   const again = async () => {
-    if (!window.confirm('Remove the old pairing and pair again? Until you finish pairing, this browser is not end-to-end encrypted.')) return;
+    if (!window.confirm('Remove the old pairing and pair again?')) return;
     await unpair();
     window.dispatchEvent(new Event(OPEN_PAIRING));
   };
@@ -40,6 +40,25 @@ export function NotPairedNotice() {
       <button className="btn primary" onClick={again}>Pair again</button>
     </div>
   );
+}
+
+/** Stands where a phone page would be until this browser is paired. */
+export function PairFirst() {
+  return (
+    <div className="pair-first">
+      <Lock size={32} strokeWidth={1.5} />
+      <h2>Pair this browser first</h2>
+      <p>To use your phone here, type a code from this screen into the app. You only do it once.</p>
+      <button className="btn primary" onClick={() => window.dispatchEvent(new Event(OPEN_PAIRING))}>Pair with phone</button>
+    </div>
+  );
+}
+
+/** A page that talks to the phone. */
+export function PhoneOnly({ children }) {
+  const { selectedDeviceId, paired, needsPairing } = useDevice();
+  if (needsPairing) return <PairFirst />;
+  return !selectedDeviceId || paired ? children : null;
 }
 
 /** Is the line to this phone encrypted? Click it to pair. */
@@ -70,11 +89,11 @@ export function EncryptionBadge() {
     : required && status === 'failed' && reason === 'wrong_key' ? { cls: 'bad', Icon: ShieldAlert, label: 'Not secure' }
     : required ? { cls: 'wait', Icon: Lock, label: status === 'failed' ? 'Not connected' : 'Securing…' }
     : phoneInfo.privateMode ? { cls: 'wait', Icon: Lock, label: 'Pair to use' }
-    : { cls: 'off', Icon: LockOpen, label: 'Not encrypted' };
+    : { cls: 'off', Icon: LockOpen, label: 'Not paired' };
 
   const removePairing = () => {
     const stays = status === 'on' ? '' : ' The phone cannot be told right now, so remove this browser in the app too.';
-    if (window.confirm(`Remove this pairing? This browser will talk to the phone without end-to-end encryption until you pair again.${stays}`)) unpair();
+    if (window.confirm(`Remove this pairing? You cannot use the phone from this browser until you pair again.${stays}`)) unpair();
   };
 
   return (
@@ -121,7 +140,7 @@ export function EncryptionBadge() {
             {pairing?.step === 'error' && <p className="bad" role="alert">{PAIR_FAILED[pairing.reason] || 'Pairing failed. Try again.'}</p>}
             <p>{phoneInfo.privateMode
               ? 'This phone is in Private mode: it only talks to browsers it is paired with.'
-              : 'Right now the server can read what passes between this browser and your phone. Pair them so that it can’t.'}</p>
+              : 'Pair this browser with your phone to use it here. After that the server cannot read what they send each other.'}</p>
             <ol>
               <li>Open the app on your phone and tap the <strong>lock</strong> at the top.</li>
               <li>Tap <strong>Pair a browser</strong> there, then <strong>Pair</strong> here.</li>

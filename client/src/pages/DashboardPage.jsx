@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
+import { PairFirst } from '../components/EncryptionBadge';
 import { Menu, toast } from '../components/ui';
 import { ScreenShare, Camera, Folder, MapPin, RefreshCw, Trash2, BellRing, Flashlight, Download, Ellipsis, Smartphone } from 'lucide-react';
 
@@ -20,7 +21,7 @@ const nameOf = (d) => d.name || d.model || 'Android phone';
 
 export default function DashboardPage() {
   const { api, email } = useAuth();
-  const { devices, selectedDeviceId, setSelectedDeviceId, refreshDevices, phoneOnline, notApproved, sendRaw } = useDevice();
+  const { devices, selectedDeviceId, setSelectedDeviceId, refreshDevices, phoneOnline, notApproved, needsPairing, sendRaw } = useDevice();
   const [refreshing, setRefreshing] = useState(false);
   const device = devices.find((d) => d.id === selectedDeviceId);
 
@@ -70,7 +71,7 @@ export default function DashboardPage() {
       <div className="page-head">
         <div>
           <h1>{nameOf(device)}</h1>
-          <p>{phoneOnline ? 'Connected and ready' : notApproved ? 'Online, but not paired with this browser.' : `Offline. Last seen ${timeAgo(device.last_seen)}.`}</p>
+          <p>{phoneOnline ? (needsPairing ? 'Online. Pair this browser to use it.' : 'Connected and ready') : notApproved ? 'Online, but not paired with this browser.' : `Offline. Last seen ${timeAgo(device.last_seen)}.`}</p>
         </div>
         <Menu className="more" label="More" button={<Ellipsis size={18} />}>
           <button onClick={refresh}><RefreshCw size={15} /> Refresh</button>
@@ -78,11 +79,13 @@ export default function DashboardPage() {
         </Menu>
       </div>
 
-      <div className="tiles">
-        {TILES.map(([to, Icon, title, text]) => (
-          <Link key={to} className="tile" to={to}><Icon size={26} strokeWidth={1.5} /><b>{title}</b><span>{text}</span></Link>
-        ))}
-      </div>
+      {needsPairing ? <PairFirst /> : (
+        <div className="tiles">
+          {TILES.map(([to, Icon, title, text]) => (
+            <Link key={to} className="tile" to={to}><Icon size={26} strokeWidth={1.5} /><b>{title}</b><span>{text}</span></Link>
+          ))}
+        </div>
+      )}
 
       <section className="find">
         <div>

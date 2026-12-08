@@ -10,6 +10,8 @@ A browser and a phone can be **paired**. From then on, what passes between them 
 | AI agents work through the server's `/mcp` address | Yes | Yes | No |
 | AI agents work through the [encrypted helper](../agent/README.md) (needs pairing) | — | Yes | Yes |
 
+The dashboard does not use a phone until the two are paired; only Ring and Flash work before that. This is the dashboard's own rule. The phone still accepts plain commands from the server until Private mode is on.
+
 Pairing also ends plain location: the phone sends it only to paired browsers, so the `/mcp` address and browsers that are not paired no longer get it. Removing a browser stops all live video at once. Removing the pairing in the dashboard also removes that browser from the phone, if the two are connected then.
 
 On the `/mcp` address the server runs the AI tools itself, so it reads what they send and receive. The [encrypted helper](../agent/README.md) runs the same tools on your computer instead: it pairs like a browser, and the server only relays. **Private mode** makes the phone refuse everything that is not encrypted, including the `/mcp` address.

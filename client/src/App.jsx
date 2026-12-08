@@ -3,7 +3,7 @@ import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { useDevice } from './context/DeviceContext';
-import { NotPairedNotice } from './components/EncryptionBadge';
+import { NotPairedNotice, PhoneOnly } from './components/EncryptionBadge';
 import { Sidebar } from './components/Sidebar';
 import { Toaster } from './components/ui';
 import './App.css';
@@ -50,10 +50,10 @@ export default function App() {
       <Route element={<ProtectedLayout />}>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<DashboardPage />} />
-        <Route path="/mirror" element={<MirrorPage key={selectedDeviceId} />} />
-        <Route path="/camera" element={<CameraPage key={selectedDeviceId} />} />
+        <Route path="/mirror" element={<PhoneOnly><MirrorPage key={selectedDeviceId} /></PhoneOnly>} />
+        <Route path="/camera" element={<PhoneOnly><CameraPage key={selectedDeviceId} /></PhoneOnly>} />
         <Route path="/files" element={<FilesPage key={selectedDeviceId} />} />
-        <Route path="/location" element={<LocationPage key={selectedDeviceId} />} />
+        <Route path="/location" element={<PhoneOnly><LocationPage key={selectedDeviceId} /></PhoneOnly>} />
         <Route path="/mcp-test" element={<McpTestPage />} />
       </Route>
 

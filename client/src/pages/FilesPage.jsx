@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
+import { PairFirst } from '../components/EncryptionBadge';
 import { uploadSealed } from '../e2e/upload';
 import { useVault } from '../e2e/useVault';
 import { isLockedName, plainSize } from '../e2e/vault';
@@ -71,7 +72,7 @@ function saveBlob(blob, name) {
 
 export default function FilesPage() {
   const { token, api } = useAuth();
-  const { selectedDeviceId, phoneOnline, notApproved, sendRaw, addListener, e2e } = useDevice();
+  const { selectedDeviceId, phoneOnline, notApproved, needsPairing, paired, sendRaw, addListener, e2e } = useDevice();
 
   // 'phone' = the phone's files, 'storage' = encrypted files kept on the server
   const [activeTab, setActiveTab] = useState(() =>
@@ -550,7 +551,7 @@ export default function FilesPage() {
   // ── Dropping files anywhere on the page ───────────────────────────────────
 
   const onPhone = activeTab === 'phone';
-  const canUpload = onPhone ? !!selectedDeviceId && phoneOnline : !!vault && !pcUploading;
+  const canUpload = onPhone ? paired && phoneOnline : !!vault && !pcUploading;
   const upload = onPhone ? sendToPhone : storeFiles;
   const isFileDrag = (e) => e.dataTransfer.types.includes('Files');
 
@@ -582,7 +583,7 @@ export default function FilesPage() {
   const places = QUICK.filter(([, , path]) => !folders[PHONE_ROOT] || folders[PHONE_ROOT].includes(path.slice(PHONE_ROOT.length + 1).split('/')[0]));
   const showPanel = panel === 'show';
   const picked = all.find((e) => e.path === selected);
-  const browsing = onPhone ? !!selectedDeviceId && phoneOnline : !needsPassword || !!pcPath;
+  const browsing = onPhone ? paired && phoneOnline : !needsPassword || !!pcPath;
   const loading = (onPhone ? loadingPhone : loadingPc || storage.status === 'loading') && all.length === 0;
   const open = (e) => (onPhone ? handlePhoneNavigate(e.path) : openPcFolder(e.path));
   const download = (e) => (onPhone ? handlePhoneDownload(e) : handlePcDownload(e));
@@ -682,6 +683,7 @@ export default function FilesPage() {
         <div className="files-list">
           {onPhone ? (
             !selectedDeviceId ? <NoPhone />
+              : needsPairing ? <PairFirst />
               : !phoneOnline ? (notApproved
                 ? <Empty icon={Smartphone} title="This browser is not paired">Pair it again to see the phone’s files.</Empty>
                 : <Empty icon={Smartphone} title="The phone is offline">Open the app on the phone to connect it.</Empty>)
