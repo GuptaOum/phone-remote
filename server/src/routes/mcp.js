@@ -15,6 +15,7 @@ const authenticate = (token) => auth.authenticate(token);
 const requireHeaderAuth = (req, res, next) => auth.requireHeaderAuth(req, res, next);
 const { isBlockedIp, isBlockedLiteralHost } = require('../services/urlGuard');
 const { acquireSlot, storeDownload, TOTAL_TIMEOUT_MS } = require('../services/transferLimits');
+const { Pieces } = require('../services/pieces');
 const { compactNodes, formatTree } = require('../services/uiTreeCompact');
 const { humanSize, selectPage, wantDetails, mediaNames, formatFileList } = require('../services/fileList');
 const {
@@ -87,6 +88,36 @@ const SCREENSHOT_HD_MAX_EDGE = 1568;
 const SCREENSHOT_JPEG_QUALITY = 70;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// get_file: how long to wait for a phone that dropped off, and how many tries in
+// a row may get no further.
+const PULL_WAIT_MS = 60000;
+const PULL_TRIES = 3;
+
+/** Pull a file off the phone, carrying on where it stopped if the connection drops. */
+async function pullFile(userId, deviceId, path) {
+  const pieces = new Pieces();
+  const deadline = Date.now() + TOTAL_TIMEOUT_MS;
+  let furthest = 0;
+  for (let tries = 1; ; tries++) {
+    try {
+      return await signaling.downloadFromPhone(userId, deviceId, path, { maxBytes: MAX_GET_FILE_BYTES, pieces, deadline });
+    } catch (e) {
+      if (!e.lost) throw e;
+      if (pieces.next() > furthest) { // it is getting there: keep going
+        furthest = pieces.next();
+        tries = 1;
+      }
+      if (tries >= PULL_TRIES) throw e;
+      const giveUp = Math.min(Date.now() + PULL_WAIT_MS, deadline);
+      do {
+        await sleep(1000);
+        if (Date.now() >= giveUp) throw new Error(`${e.message} It did not come back in time; call get_file again when the phone is online.`);
+      } while (!signaling.presence.isOnline(userId, deviceId));
+    }
+  }
+}
+
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 // Token economy: replies are read by a model, so no pretty-printing. A list
@@ -1777,15 +1808,7 @@ function createPhoneRemoteServer({ encrypted = false } = {}) {
       const release = acquireSlot(authInfo.userId);
       if (!release) return textResult(BUSY_MESSAGE, true);
       try {
-        let buffer;
-        try {
-          buffer = await signaling.downloadFromPhone(authInfo.userId, deviceId, safePath, { maxBytes: MAX_GET_FILE_BYTES });
-        } catch (e) {
-          if (!/no data from the phone|lost in transit/i.test(e.message)) throw e;
-          await sleep(10000);
-          if (!signaling.presence.isOnline(authInfo.userId, deviceId)) return offline();
-          buffer = await signaling.downloadFromPhone(authInfo.userId, deviceId, safePath, { maxBytes: MAX_GET_FILE_BYTES });
-        }
+        const buffer = await pullFile(authInfo.userId, deviceId, safePath);
         if (!buffer.length) return textResult(`${safePath} is empty (0 bytes) — nothing to download.`, true);
         pruneDownloads();
         const token = crypto.randomBytes(24).toString('base64url');

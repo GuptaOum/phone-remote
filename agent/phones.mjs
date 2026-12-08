@@ -12,6 +12,7 @@ import { store } from './store.mjs';
 
 const require = createRequire(new URL('../server/package.json', import.meta.url));
 const WebSocket = require('ws');
+const { Pieces, lost } = require('./src/services/pieces');
 
 const TOTAL_TIMEOUT_MS = 5 * 60 * 1000;
 const RETRY_MS = 3000;
@@ -114,6 +115,8 @@ export class Phone {
         this.#stopped = true;
         this.onSignedOut?.();
       } else if (msg.type === 'phone_connected') {
+        // Back on another network without being reported gone.
+        if (this.ready) this.#lost();
         this.size = { screenW: msg.screenW, screenH: msg.screenH };
         this.#emit({ type: '_phone' });
         if (this.channel.required) {
@@ -139,11 +142,11 @@ export function bridge(phones) {
   const nextId = () => `h-${process.pid}-${Date.now().toString(36)}-${counter++}`;
   const get = (deviceId) => {
     const phone = phones.get(deviceId);
-    if (!phone?.ready) throw new Error('Device is offline');
+    if (!phone?.ready) throw lost('Device is offline');
     return phone;
   };
   const put = (phone, msg, bytes) => {
-    if (!phone.send(msg, bytes)) throw new Error('Device is offline');
+    if (!phone.send(msg, bytes)) throw lost('Device is offline');
   };
 
   /** Wait for the phone: `match` returns a value when its message has arrived. */
@@ -157,11 +160,11 @@ export function bridge(phones) {
     };
     const arm = () => {
       clearTimeout(idle);
-      idle = setTimeout(() => done(reject, new Error(timeout)), timeoutMs);
+      idle = setTimeout(() => done(reject, lost(timeout)), timeoutMs);
     };
     const total = setTimeout(() => done(reject, new Error('The transfer took too long.')), TOTAL_TIMEOUT_MS);
     const off = phone.listen((msg, bytes) => {
-      if (msg.type === '_ws_closed') return done(reject, new Error('Connection to the phone was lost'));
+      if (msg.type === '_ws_closed') return done(reject, lost('The connection to the phone was lost.'));
       try {
         const value = match(msg, bytes, arm);
         if (value !== undefined) done(resolve, value);
@@ -207,31 +210,24 @@ export function bridge(phones) {
     return next;
   };
 
-  const downloadFromPhone = async (userId, deviceId, path, { idleTimeoutMs = 20000, maxBytes = 100 * 1024 * 1024 } = {}) => {
+  const downloadFromPhone = async (userId, deviceId, path, { idleTimeoutMs = 20000, maxBytes = 100 * 1024 * 1024, pieces = new Pieces() } = {}) => {
     const phone = get(deviceId);
     const id = nextId();
-    const parts = [];
-    let received = 0;
     try {
       return await wait(phone, {
         timeoutMs: idleTimeoutMs,
         timeout: `DOWNLOAD CANCELLED: no data from the phone for ${idleTimeoutMs / 1000}s.`,
         match: (msg, bytes, arm) => {
           if (msg.id !== id) return undefined;
-          if (msg.type === 'pf_error') throw new Error(msg.error || 'Phone reported an error');
-          if (msg.type !== 'pf_chunk') return undefined;
-          parts[msg.index] = Buffer.from(bytes);
-          received += bytes.length;
-          if (received > maxBytes) throw new Error(`File exceeds the ${Math.round(maxBytes / 1048576)} MB limit.`);
-          arm();
-          if (!msg.done) return undefined;
-          const total = msg.total || msg.index + 1;
-          for (let i = 0; i < total; i++) {
-            if (!parts[i]) throw new Error(`DOWNLOAD FAILED: chunk ${i + 1}/${total} was lost in transit — retry.`);
+          if (msg.type === 'pf_error') {
+            const message = msg.error || 'Phone reported an error';
+            throw /stalled/.test(message) ? lost(message) : new Error(message);
           }
-          return Buffer.concat(parts);
+          if (msg.type !== 'pf_chunk') return undefined;
+          arm();
+          return pieces.add(msg, Buffer.from(bytes), maxBytes);
         },
-        start: () => put(phone, { type: 'pf_download', id, path }),
+        start: () => put(phone, { type: 'pf_download', id, path, from: pieces.next() }),
       });
     } catch (e) {
       phone.send({ type: 'pf_download_cancel', id });

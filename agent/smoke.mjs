@@ -81,6 +81,9 @@ const plainCommands = []; // commands that reached the phone unencrypted
 let clipboard = 'nothing yet';
 let privateMode = false;
 let dropAtChunk = -1; // the phone loses its network when this piece of an upload arrives
+let dropAtPiece = -1; // the same, when it is about to send this piece of a download
+let dropSilently = false; // a network switch: the old connection is left hanging
+let askedFrom = [];
 const CAPS = ['control_ack', 'device_status', 'ui_tree', 'clipboard', 'set_clipboard', 'e2e1'];
 const location = { type: 'location', lat: 12.5, lng: 77.5, accuracy: 10, altitude: 900, timestamp: Date.now() };
 const nodes = Array.from({ length: 60 }, (_, i) => ({ text: `Row number ${i}`, cls: 'TextView', x: 0.5, y: (i + 1) / 62, clickable: true }));
@@ -111,7 +114,19 @@ async function command(m, bytes, sealed) {
     case 'pf_download': {
       const n = 64 * 1024;
       const total = Math.ceil(bigFile.length / n);
-      for (let i = 0; i < total; i++) {
+      askedFrom.push(m.from || 0);
+      for (let i = m.from || 0; i < total; i++) {
+        if (i === dropAtPiece) {
+          dropAtPiece = -1;
+          await sealing;
+          await sleep(200); // let the earlier ones arrive
+          if (dropSilently) openPhone();
+          else {
+            phoneSocket.terminate();
+            setTimeout(openPhone, 1500);
+          }
+          return undefined;
+        }
         reply({ type: 'pf_chunk', id: m.id, index: i, total, done: i === total - 1 }, bigFile.subarray(i * n, (i + 1) * n));
       }
       return undefined;
@@ -295,6 +310,19 @@ try {
   assert.ok(received.get(`${ROOT}/Download/after-drop.bin`)?.equals(bigFile), 'the file sent again matches');
   assert.deepEqual(plainCommands, []);
   console.log('ok  helper: a send cut off by a dropped connection is sent again');
+
+  for (const [name, call] of [['link', link], ['helper', encrypted]]) {
+    for (dropSilently of [false, true]) {
+      dropAtPiece = 9;
+      askedFrom = [];
+      const r = await call('get_file', { ...d, path: `${ROOT}/Download/big.bin` });
+      assert.ok(!r.isError, `${name}: ${text(r)}`);
+      const body = Buffer.from(await (await fetch(JSON.parse(text(r)).download_url)).arrayBuffer());
+      assert.ok(body.equals(bigFile), 'the file fetched in two goes matches');
+      assert.deepEqual(askedFrom, [0, 9], `${name}: the second go carried on where the first stopped`);
+    }
+    console.log(`ok  ${name}: a fetch cut off by a dropped connection carries on where it stopped`);
+  }
 
   console.log(`\nTime in ms (median of ${RUNS}, ${DELAY_MS} ms round trip to the server)`);
   console.log('| Task | Link | Encrypted helper |\n|---|---|---|');

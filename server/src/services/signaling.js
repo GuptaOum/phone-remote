@@ -3,6 +3,7 @@ const db = require('./db');
 const { authenticate, requireAuth } = require('../middleware/auth');
 const { iceServers } = require('./turn');
 const { TOTAL_TIMEOUT_MS } = require('./transferLimits');
+const { Pieces, lost } = require('./pieces');
 
 // A socket that has not signed in by then is closed.
 const AUTH_TIMEOUT_MS = Number(process.env.WS_AUTH_TIMEOUT_MS) || 10_000;
@@ -468,33 +469,33 @@ async function uploadToPhone(userId, deviceId, destPath, buffer, timeoutMs = 200
  * same fake-watcher trick as captureScreenshot below, but collecting the
  * JSON pf_chunk stream instead of one binary frame. The phone-socket relay
  * already acks each chunk (pf_chunk_ack), so flow control comes for free.
- * No phone-side (Kotlin) changes needed.
+ * Give the same `pieces` again to carry on where an earlier try stopped.
  */
-function downloadFromPhone(userId, deviceId, path, { idleTimeoutMs = 20000, maxBytes = 100 * 1024 * 1024 } = {}) {
+function downloadFromPhone(userId, deviceId, path, {
+  idleTimeoutMs = 20000, maxBytes = 100 * 1024 * 1024, pieces = new Pieces(), deadline = Date.now() + TOTAL_TIMEOUT_MS,
+} = {}) {
   const phone = getPhoneSocket(userId, deviceId);
-  if (!phone) return Promise.reject(new Error('Device is offline'));
+  if (!phone) return Promise.reject(lost('Device is offline'));
   const a = acct(userId);
   const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     let settled = false;
-    const parts = [];
-    let received = 0;
     let timer = null;
     // Data may keep trickling in, so the idle timer alone never ends it.
-    const total = setTimeout(() => fail('DOWNLOAD CANCELLED: the transfer took too long.'), TOTAL_TIMEOUT_MS);
-    const fail = (message) => {
+    const total = setTimeout(() => fail(new Error('DOWNLOAD CANCELLED: the transfer took too long.')), Math.max(0, deadline - Date.now()));
+    const fail = (error) => {
       if (settled) return;
       settled = true;
       cleanup();
       // Best effort: stop the phone from streaming the rest.
       try { getPhoneSocket(userId, deviceId)?.send(j({ type: 'pf_download_cancel', id })); } catch (_) {}
-      reject(new Error(message));
+      reject(error);
     };
     // Idle timeout, re-armed on every chunk — a big file is fine as long as
     // data keeps flowing; silence means the transfer died.
     const arm = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => fail(`DOWNLOAD CANCELLED: no data from the phone for ${idleTimeoutMs / 1000}s.`), idleTimeoutMs);
+      timer = setTimeout(() => fail(lost(`DOWNLOAD CANCELLED: no data from the phone for ${idleTimeoutMs / 1000}s.`)), idleTimeoutMs);
     };
     const fake = {
       watchId: deviceId,
@@ -504,35 +505,32 @@ function downloadFromPhone(userId, deviceId, path, { idleTimeoutMs = 20000, maxB
           if (settled || (opts && opts.binary)) return;
           let m;
           try { m = JSON.parse(data); } catch { return; }
+          // Gone, or back on another network: what was on its way is lost.
+          if (m.type === 'phone_disconnected' || (m.type === 'phone_connected' && getPhoneSocket(userId, deviceId) !== phone)) {
+            return fail(lost('DOWNLOAD CANCELLED: the connection to the phone was lost.'));
+          }
           if (m.id !== id) return;
-          if (m.type === 'pf_error') return fail(m.error || 'Phone reported an error');
+          if (m.type === 'pf_error') {
+            const message = m.error || 'Phone reported an error';
+            return fail(/stalled/.test(message) ? lost(message) : new Error(message));
+          }
           if (m.type !== 'pf_chunk') return;
-          const buf = Buffer.from(m.data || '', 'base64');
-          parts[m.index] = buf;
-          received += buf.length;
-          if (received > maxBytes) return fail(`File exceeds the ${Math.round(maxBytes / 1048576)} MB limit.`);
+          const file = pieces.add(m, Buffer.from(m.data || '', 'base64'), maxBytes);
           arm();
-          if (m.done) {
-            // A mid-stream reconnect can silently drop chunks — verify the
-            // sequence is complete before assembling, or Buffer.concat would
-            // hit the holes (and a corrupt file would be worse anyway).
-            const total = m.total || m.index + 1;
-            for (let i = 0; i < total; i++) {
-              if (!parts[i]) return fail(`DOWNLOAD FAILED: chunk ${i + 1}/${total} was lost in transit (connection blip mid-stream) — retry.`);
-            }
+          if (file) {
             settled = true;
             cleanup();
-            resolve(Buffer.concat(parts));
+            resolve(file);
           }
         } catch (e) {
-          fail(`Download failed: ${e.message}`);
+          fail(e);
         }
       },
     };
     function cleanup() { clearTimeout(timer); clearTimeout(total); a.browsers.delete(fake); }
     a.browsers.add(fake);
     arm();
-    phone.send(j({ type: 'pf_download', id, path }));
+    phone.send(j({ type: 'pf_download', id, path, from: pieces.next() }));
   });
 }
 
