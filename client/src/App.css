@@ -83,23 +83,25 @@
 /* Overview */
 .more { position: relative; }
 .more > div { left: auto; right: 0; bottom: auto; top: 40px; }
-.home h1 { font-size: 28px; }
-.home .page-head { margin-bottom: 32px; }
-.tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
-.tile { display: grid; align-content: start; padding: 24px; border-radius: 14px; background: var(--bg2); text-decoration: none; transition: background 0.12s var(--ease); }
-.tile:hover { background: var(--bg3); }
-.tile svg { color: var(--accent); margin-bottom: 36px; }
-.tile b { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
-.tile span { color: var(--muted); }
+.devices-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; }
+.device-card { display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg2); cursor: pointer; transition: all 0.2s var(--ease); }
+.device-card:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: 0 10px 30px rgba(255, 106, 31, 0.12); }
+.card-top, .card-footer { display: flex; align-items: center; justify-content: space-between; }
+.phone-icon-box { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg3); color: var(--accent); }
+.status-badge { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 20px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.3px; }
+.status-badge.online { border-color: rgba(62, 207, 122, 0.3); background: rgba(62, 207, 122, 0.15); color: var(--green); }
+.card-body h4 { font-size: 16px; font-weight: 600; margin-bottom: 4px; }
+.card-meta { display: flex; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: 12px; }
+.card-footer { padding-top: 12px; border-top: 1px solid var(--border); color: var(--accent2); font-size: 12px; font-weight: 500; }
+.no-devices { padding: 60px 20px; border: 1px dashed var(--border); border-radius: 16px; text-align: center; color: var(--muted); }
+.no-devices svg { color: var(--accent); }
+.no-devices h3 { margin: 12px 0 8px; color: var(--text); font-size: 18px; }
+.no-devices p { max-width: 440px; margin: 0 auto 20px; line-height: 1.6; }
+.no-devices .btn svg { color: inherit; }
 .find { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 32px; padding-top: 28px; border-top: 1px solid var(--border); }
 .page > .find { margin-top: 32px; }
 .find > div { flex: 1; min-width: 220px; }
 .find p { color: var(--muted); }
-.phones { display: grid; gap: 8px; margin-top: 12px; }
-.phones button { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--bg2); text-align: left; cursor: pointer; }
-.phones button:hover { background: var(--bg3); }
-.phones b { font-weight: 500; flex: 1; }
-.phones small { color: var(--muted); font-size: 13px; }
 .steps { counter-reset: s; list-style: none; display: grid; gap: 16px; }
 .steps li { counter-increment: s; display: flex; gap: 14px; }
 .steps li::before { content: counter(s) "."; color: var(--muted); }
@@ -335,8 +337,6 @@
   .nav a { flex: 1; flex-direction: column; justify-content: center; gap: 2px; padding: 0; font-size: 11px; border-radius: 0; }
   .nav a.active { background: none; }
   .page { padding: 24px 16px 40px; }
-  .tile { padding: 16px; }
-  .tile svg { margin-bottom: 20px; }
   .rows > div { flex-wrap: wrap; row-gap: 0; }
   .rows .k { width: 100%; }
   .files-head { padding: 16px 16px 0; }

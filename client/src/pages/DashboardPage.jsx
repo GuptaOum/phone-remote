@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
-import { PairFirst } from '../components/EncryptionBadge';
-import { Menu, toast } from '../components/ui';
-import { ScreenShare, Camera, Folder, MapPin, RefreshCw, Trash2, BellRing, Flashlight, Download, Ellipsis, Smartphone } from 'lucide-react';
+import { toast } from '../components/ui';
+import { Smartphone, RefreshCw, Trash2, CheckCircle2, XCircle, BellRing, Flashlight, Download } from 'lucide-react';
 
 const APK = '/phone-remote.apk';
 
@@ -23,12 +22,17 @@ export default function DashboardPage() {
   const { api, email } = useAuth();
   const { devices, selectedDeviceId, setSelectedDeviceId, refreshDevices, phoneOnline, notApproved, needsPairing, sendRaw } = useDevice();
   const [refreshing, setRefreshing] = useState(false);
-  const device = devices.find((d) => d.id === selectedDeviceId);
+  const navigate = useNavigate();
 
   const refresh = async () => {
     setRefreshing(true);
     await refreshDevices();
     setRefreshing(false);
+  };
+
+  const open = (id) => {
+    setSelectedDeviceId(id);
+    navigate('/mirror');
   };
 
   const remove = async (d) => {
@@ -41,93 +45,86 @@ export default function DashboardPage() {
     }
   };
 
-  if (devices.length === 0) {
-    return (
-      <div className="page">
-        <div className="page-head">
-          <div>
-            <h1>Add your phone</h1>
-            <p>It takes about a minute.</p>
-          </div>
-          <button className="btn ghost" onClick={refresh} disabled={refreshing}>
-            <RefreshCw size={15} className={refreshing ? 'spin' : ''} /> Refresh
-          </button>
-        </div>
-        <ol className="steps">
-          <li><span>Download the app on your Android phone and install it.</span></li>
-          <li><span>Open it and sign in as <strong>{email}</strong>.</span></li>
-          <li><span>Your phone appears here by itself.</span></li>
-        </ol>
-        <div style={{ marginTop: 24 }}><a className="btn primary" href={APK}><Download size={15} /> Download the app</a></div>
-      </div>
-    );
-  }
-
-  if (!device) return <div className="page"><h1>Choose a phone</h1><Phones devices={devices} onPick={setSelectedDeviceId} /></div>;
-
-  const others = devices.filter((d) => d.id !== selectedDeviceId);
   return (
-    <div className="page home">
+    <div className="page">
       <div className="page-head">
         <div>
-          <h1>{nameOf(device)}</h1>
-          <p>{phoneOnline ? (needsPairing ? 'Online. Pair this browser to use it.' : 'Connected and ready') : notApproved ? 'Online, but not paired with this browser.' : `Offline. Last seen ${timeAgo(device.last_seen)}.`}</p>
+          <h1>Connected Devices</h1>
+          <p>Select an Android phone to start screen mirroring and remote control.</p>
         </div>
-        <Menu className="more" label="More" button={<Ellipsis size={18} />}>
-          <button onClick={refresh}><RefreshCw size={15} /> Refresh</button>
-          <button className="bad" onClick={() => remove(device)}><Trash2 size={15} /> Remove this phone</button>
-        </Menu>
+        <button className="btn" onClick={refresh} disabled={refreshing}>
+          <RefreshCw size={14} className={refreshing ? 'spin' : ''} /> Refresh
+        </button>
       </div>
 
-      {needsPairing ? <PairFirst /> : (
-        <div className="tiles">
-          {TILES.map(([to, Icon, title, text]) => (
-            <Link key={to} className="tile" to={to}><Icon size={26} strokeWidth={1.5} /><b>{title}</b><span>{text}</span></Link>
+      {devices.length === 0 ? (
+        <div className="no-devices">
+          <Smartphone size={48} />
+          <h3>No Phones Linked Yet</h3>
+          <p>
+            Install the <strong>Phone Remote</strong> app on your Android phone and sign in as <strong>{email}</strong>.
+            Your phone will appear here automatically.
+          </p>
+          <a className="btn primary" href={APK}><Download size={15} /> Download the app</a>
+        </div>
+      ) : (
+        <div className="devices-grid">
+          {devices.map((d) => (
+            <div
+              key={d.id}
+              className="device-card"
+              role="button"
+              tabIndex={0}
+              onClick={() => open(d.id)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) open(d.id); }}
+            >
+              <div className="card-top">
+                <div className="phone-icon-box"><Smartphone size={24} /></div>
+                <div className={`status-badge ${d.online ? 'online' : ''}`}>
+                  {d.online ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+                  {d.online ? 'ONLINE' : 'OFFLINE'}
+                </div>
+              </div>
+
+              <div className="card-body">
+                <h4>{nameOf(d)}</h4>
+                <div className="card-meta">
+                  <span>{d.model || 'Unknown model'}</span>
+                  <span>•</span>
+                  <span>{d.online ? 'Connected now' : timeAgo(d.last_seen)}</span>
+                </div>
+              </div>
+
+              <div className="card-footer">
+                <span>{d.id === selectedDeviceId && (needsPairing || notApproved) ? 'Pair to control →' : 'Click to control →'}</span>
+                <button
+                  className="btn ghost danger icon"
+                  title="Remove device"
+                  aria-label={`Remove ${nameOf(d)}`}
+                  onClick={(e) => { e.stopPropagation(); remove(d); }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            </div>
           ))}
         </div>
       )}
 
-      <section className="find">
-        <div>
-          <h2>Can’t find your phone?</h2>
-          <p>{phoneOnline ? 'Make it ring, even on silent, or blink its light.' : notApproved ? 'You can ring it once this browser is paired again.' : 'You can ring it when it is back online.'}</p>
-        </div>
-        <button className="btn" disabled={!phoneOnline} onClick={() => { if (sendRaw({ type: 'ring' })) toast('Ringing your phone'); }}>
-          <BellRing size={16} /> Ring
-        </button>
-        <button className="btn" disabled={!phoneOnline} onClick={() => { if (sendRaw({ type: 'flash', count: 3 })) toast('Blinking its light'); }}>
-          <Flashlight size={16} /> Flash
-        </button>
-      </section>
-
-      {others.length > 0 && (
-        <section className="section">
-          <h2>Other phones</h2>
-          <Phones devices={others} onPick={setSelectedDeviceId} />
+      {devices.some((d) => d.id === selectedDeviceId) && (
+        <section className="find">
+          <div>
+            <h2>Can’t find your phone?</h2>
+            <p>{phoneOnline ? 'Make it ring, even on silent, or blink its light.' : notApproved ? 'You can ring it once this browser is paired again.' : 'You can ring it when it is back online.'}</p>
+          </div>
+          <button className="btn" disabled={!phoneOnline} onClick={() => { if (sendRaw({ type: 'ring' })) toast('Ringing your phone'); }}>
+            <BellRing size={16} /> Ring
+          </button>
+          <button className="btn" disabled={!phoneOnline} onClick={() => { if (sendRaw({ type: 'flash', count: 3 })) toast('Blinking its light'); }}>
+            <Flashlight size={16} /> Flash
+          </button>
         </section>
       )}
-    </div>
-  );
-}
-
-const TILES = [
-  ['/mirror', ScreenShare, 'Mirror', 'See and use the screen'],
-  ['/camera', Camera, 'Camera', 'Look through its camera'],
-  ['/files', Folder, 'Files', 'Open, send and save files'],
-  ['/location', MapPin, 'Location', 'See where it is'],
-];
-
-function Phones({ devices, onPick }) {
-  return (
-    <div className="phones">
-      {devices.map((d) => (
-        <button key={d.id} onClick={() => onPick(d.id)}>
-          <Smartphone size={20} strokeWidth={1.5} />
-          <b>{nameOf(d)}</b>
-          {!d.online && <span className="dot" />}
-          <small>{d.online ? 'Online' : timeAgo(d.last_seen)}</small>
-        </button>
-      ))}
     </div>
   );
 }
