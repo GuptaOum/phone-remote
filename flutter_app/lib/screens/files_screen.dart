@@ -77,9 +77,42 @@ class _StorageGateState extends State<_StorageGate> {
     if (mounted) setState(() => _busy = false);
   }
 
+  /// Forget the key on this phone, so the files need the password again.
+  Future<void> _lock() async {
+    try {
+      await FileService.forgetKey();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not lock the files.')));
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _state = null); // hide them now, even with no internet
+    await _check();
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_state == StorageState.open) return widget.child;
+    if (_state == StorageState.open) {
+      return Column(children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 16, right: 8),
+          child: Row(children: [
+            const Icon(Icons.lock_outline, size: 16, color: Colors.grey),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text('Only you can read these files', style: TextStyle(fontSize: 13, color: Colors.grey)),
+            ),
+            TextButton(
+              onPressed: _lock,
+              child: const Text('Lock', style: TextStyle(color: Color(0xFFFF8F55))),
+            ),
+          ]),
+        ),
+        Expanded(child: widget.child),
+      ]);
+    }
     if (_state == null && _error == null) return const Center(child: CircularProgressIndicator());
     const muted = TextStyle(color: Colors.grey, height: 1.4);
     return ListView(padding: const EdgeInsets.all(24), children: [
