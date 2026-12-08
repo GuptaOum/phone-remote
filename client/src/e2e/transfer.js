@@ -13,12 +13,16 @@ export class Lost extends Error {}
 export const lineBroke = ({ type }) =>
   type === '_ws_closed' || type === 'phone_disconnected' || type === 'phone_connected';
 
-/** Fetch a file from the phone. Fails rather than waiting at a percentage. */
+/**
+ * Fetch a file from the phone. Fails rather than waiting at a percentage.
+ * Give the same `parts` again to carry on where an earlier try stopped.
+ */
 export function downloadFile({
-  id = `dl-${randomId()}`, path, send, addListener, onProgress = () => {}, signal, stallMs = STALL_MS,
+  id = `dl-${randomId()}`, path, parts = [], send, addListener, onProgress = () => {}, signal, stallMs = STALL_MS,
 }) {
   return new Promise((resolve, reject) => {
-    const parts = [];
+    let from = 0;
+    while (parts[from]) from++;
     let timer;
     let off = () => {};
     const end = (error, blob) => {
@@ -45,6 +49,12 @@ export function downloadFile({
       if (msg.type !== 'pf_chunk') return;
       parts[msg.index] = msg.bytes || Uint8Array.from(atob(msg.data), (c) => c.charCodeAt(0));
       const total = msg.total || 1;
+      if (parts.total && parts.total !== total) { // half old and half new would be a broken file
+        parts.length = 0;
+        delete parts.total;
+        return end(new Lost('The file changed on the phone'));
+      }
+      parts.total = total;
       onProgress(Math.round(((msg.index + 1) / total) * 100));
       if (!msg.done) return wait();
       // A lost piece would save a broken file without saying so.
@@ -54,18 +64,26 @@ export function downloadFile({
     signal?.addEventListener('abort', cancel);
     if (signal?.aborted) return cancel();
     wait();
-    if (!send({ type: 'pf_download', path, id })) end(new Lost('Connection lost'));
+    if (!send({ type: 'pf_download', path, id, ...(from && { from }) })) end(new Lost('Connection lost'));
   });
 }
 
-/** Run a transfer, and run it again from the start when the connection is lost. */
+/**
+ * Run a transfer, and run it again when the connection is lost. `reached` says
+ * how far it has got, for one that carries on instead of starting over.
+ */
 export async function retrying(run, {
-  isOnline, onWaiting, signal, retries = 5, waitMs = 120000, pollMs = 1000,
+  isOnline, onWaiting, signal, reached = () => 0, retries = 5, waitMs = 120000, pollMs = 1000,
 }) {
+  let furthest = 0;
   for (let attempt = 0; ; attempt++) {
     try {
       return await run();
     } catch (e) {
+      if (reached() > furthest) { // it is getting there: keep going
+        furthest = reached();
+        attempt = 0;
+      }
       if (!(e instanceof Lost) || attempt >= retries || signal?.aborted) throw e;
       onWaiting();
       const deadline = Date.now() + waitMs;

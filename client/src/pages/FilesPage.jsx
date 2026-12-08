@@ -3,10 +3,11 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
 import { PairFirst } from '../components/EncryptionBadge';
-import { uploadSealed } from '../e2e/upload';
-import { downloadFile, retrying } from '../e2e/transfer';
+import { downloadFile } from '../e2e/transfer';
 import { randomId } from '../e2e/crypto';
 import { useVault } from '../e2e/useVault';
+import { useTransfers } from '../context/TransferContext';
+import { saveBlob } from '../lib/saveBlob';
 import { isLockedName, plainSize } from '../e2e/vault';
 import { FolderTree } from '../components/FolderTree';
 import { VaultPanel } from '../components/VaultPanel';
@@ -16,7 +17,7 @@ import { Empty, formatBytes, toast } from '../components/ui';
 import { Thumbs, thumbnail } from '../lib/thumbs';
 import {
   Smartphone, Upload, Download, Trash2, RefreshCw, Search, Lock, Loader2, LayoutGrid, List, FolderOpen,
-  Camera, Image as ImageIcon, FileText, ArrowDownToLine, ArrowLeft, Film, Music, PanelLeftClose, PanelLeftOpen, X,
+  Camera, Image as ImageIcon, FileText, ArrowDownToLine, ArrowLeft, Film, Music, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 
 const PHONE_ROOT = '/storage/emulated/0';
@@ -34,8 +35,6 @@ function useSaved(key, first) {
   const [value, setValue] = useState(() => localStorage.getItem(key) || first);
   return [value, (v) => { localStorage.setItem(key, v); setValue(v); }];
 }
-
-const unfinished = (t) => t.status === 'running' || t.status === 'waiting';
 
 const shortPath = (path) => path.replace(PHONE_ROOT, '').replace(/^\//, '') || 'the phone';
 
@@ -63,20 +62,10 @@ function joinPhonePath(base, name) {
   return safeBase + '/' + safeName;
 }
 
-function saveBlob(blob, name) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-}
-
 export default function FilesPage() {
   const { token, api } = useAuth();
-  const { selectedDeviceId, phoneOnline, notApproved, needsPairing, paired, sendRaw, addListener, e2e } = useDevice();
+  const { selectedDeviceId, phoneOnline, notApproved, needsPairing, paired, sendRaw, addListener } = useDevice();
+  const { download: downloadFromPhone, upload: uploadToPhone, arrived } = useTransfers();
 
   // 'phone' = the phone's files, 'storage' = encrypted files kept on the server
   const [activeTab, setActiveTab] = useState(() =>
@@ -99,8 +88,6 @@ export default function FilesPage() {
   const [phoneFiles, setPhoneFiles] = useState([]);
   const [loadingPhone, setLoadingPhone] = useState(false);
 
-  // { id, name, size, dest (uploads only), progress, status: running|waiting|completed|failed, error, cancel }
-  const [transfers, setTransfers] = useState([]);
   const fileInputRef = useRef(null);
 
   // Server storage
@@ -115,14 +102,6 @@ export default function FilesPage() {
 
   const phonePathRef = useRef(phonePath);
   phonePathRef.current = phonePath;
-  const phoneOnlineRef = useRef(phoneOnline);
-  phoneOnlineRef.current = phoneOnline;
-  // Aborted on leaving the page, or switching phones: nothing is retried after that.
-  const leaving = useRef(null);
-  useEffect(() => {
-    leaving.current = new AbortController();
-    return () => leaving.current.abort();
-  }, []);
 
   // Every folder is a step in the browser's history, so Back goes to the one before.
   // The path is kept in the history's state, not in the address: nginx logs addresses.
@@ -191,34 +170,6 @@ export default function FilesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, phonePath]);
 
-  /** One row in the transfers list, tried again if the connection drops. */
-  const transfer = async (row, run) => {
-    const id = randomId();
-    const patch = (changes) => setTransfers((prev) => prev.map((t) => (t.id === id ? { ...t, ...changes } : t)));
-    const stop = new AbortController(); // the row's Cancel button
-    const signal = AbortSignal.any([leaving.current.signal, stop.signal]);
-    const cancel = () => {
-      stop.abort();
-      setTransfers((prev) => prev.filter((t) => t.id !== id));
-    };
-    setTransfers((prev) => [{ ...row, id, progress: 0, status: 'running', error: null, cancel }, ...prev]);
-    try {
-      await retrying(() => {
-        patch({ status: 'running', progress: 0 });
-        return run((progress) => patch({ progress }), signal, stop.signal);
-      }, { isOnline: () => phoneOnlineRef.current, onWaiting: () => patch({ status: 'waiting' }), signal });
-      patch({ status: 'completed', progress: 100 });
-      return true;
-    } catch (err) {
-      patch({ status: 'failed', error: err.message });
-      return false;
-    }
-  };
-
-  const handlePhoneDownload = (entry) => transfer({ name: entry.name, size: entry.size }, async (onProgress, signal) => {
-    saveBlob(await downloadFile({ path: entry.path, send: sendRaw, addListener, onProgress, signal }), entry.name);
-  });
-
   const handlePhoneDelete = (entry) => {
     if (!window.confirm(`Delete "${entry.name}" from the phone?`)) return;
     const id = Math.random().toString(36).slice(2);
@@ -270,56 +221,17 @@ export default function FilesPage() {
 
   // ── Sending files to the phone ────────────────────────────────────────────
 
-  const uploadFileToPhone = async (file, destDirectory) => {
-    const destPath = joinPhonePath(destDirectory, file.name);
-
-    // Only Cancel stops an upload: it carries on when the page is left.
-    const sent = await transfer({ name: file.name, size: file.size, dest: destPath }, async (onProgress, _, cancelled) => {
-      if (e2e.required) await uploadSealed({ file, path: destPath, send: sendRaw, addListener, onProgress, signal: cancelled });
-      else await new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        const url = `/api/phone-files/upload?deviceId=${encodeURIComponent(selectedDeviceId)}&path=${encodeURIComponent(destPath)}`;
-        xhr.open('POST', url);
-        // In a header, not the URL: nginx writes URLs to its access log.
-        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) {
-            onProgress(Math.round((e.loaded / e.total) * 100));
-          }
-        };
-
-        xhr.onload = () => {
-          let resJson = {};
-          try {
-            resJson = JSON.parse(xhr.responseText);
-          } catch {}
-          if (xhr.status === 200 && resJson.ok) {
-            resolve(resJson);
-          } else {
-            reject(new Error(resJson.error || `HTTP ${xhr.status}`));
-          }
-        };
-
-        xhr.onerror = () => reject(new Error('Network connection error'));
-        xhr.send(file);
-      });
-    });
-
-    // Still looking at that folder? Show the new file.
-    if (sent && phonePathRef.current === destDirectory) requestPhoneFiles(destDirectory);
-  };
-
   // Android keeps the top of its storage tidy: files sent from there go to Download.
   const uploadDir = phonePath === PHONE_ROOT ? `${PHONE_ROOT}/Download` : phonePath;
   const sendToPhone = (files) => {
-    for (const file of files) uploadFileToPhone(file, uploadDir);
+    for (const file of files) uploadToPhone(file, joinPhonePath(uploadDir, file.name));
   };
 
-  const clearCompletedTransfers = () => {
-    setTransfers((prev) => prev.filter(unfinished));
-  };
+  // Still looking at the folder a file arrived in? Show it.
+  useEffect(() => {
+    if (arrived && parentOf(arrived.dest) === phonePathRef.current) requestPhoneFiles(phonePathRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrived]);
 
   // ── Server storage ────────────────────────────────────────────────────────
 
@@ -519,7 +431,6 @@ export default function FilesPage() {
   const needsPassword = storage.status !== 'open' && storage.status !== 'loading';
   const phoneSegments = phonePath.replace(PHONE_ROOT, '').split('/').filter(Boolean);
   const pcSegments = pcPath.split('/').filter(Boolean);
-  const busy = transfers.filter(unfinished).length;
 
   const all = onPhone ? phoneFiles : pcFiles;
   const hidden = hiddenCount(all);
@@ -531,7 +442,7 @@ export default function FilesPage() {
   const browsing = onPhone ? paired && phoneOnline : !needsPassword || !!pcPath;
   const loading = (onPhone ? loadingPhone : loadingPc || storage.status === 'loading') && all.length === 0;
   const open = (e) => (onPhone ? handlePhoneNavigate(e.path) : openPcFolder(e.path));
-  const download = (e) => (onPhone ? handlePhoneDownload(e) : handlePcDownload(e));
+  const download = (e) => (onPhone ? downloadFromPhone(e) : handlePcDownload(e));
   const remove = (e) => (onPhone ? handlePhoneDelete(e) : handlePcDelete(e));
   const refresh = () => (onPhone ? requestPhoneFiles(phonePath) : fetchPcFiles(pcPath));
 
@@ -705,37 +616,6 @@ export default function FilesPage() {
 
       {dragging && <div className="drop">{onPhone ? `Drop to send to ${shortPath(uploadDir)}` : 'Drop to encrypt and upload'}</div>}
 
-      {transfers.length > 0 && (
-        <div className="transfers" role="status">
-          <header>
-            {busy ? 'Transferring' : 'Transfers'}
-            {transfers.length > busy
-              ? <button className="btn ghost" onClick={clearCompletedTransfers}>Clear</button>
-              : <span style={{ height: 34 }} />}
-          </header>
-          <ul>
-            {transfers.map((t) => {
-              const folder = t.dest && shortPath(t.dest.slice(0, t.dest.lastIndexOf('/')));
-              return (
-                <li key={t.id}>
-                  <div>
-                    <b title={t.name}>{t.name}</b>
-                    <small>{unfinished(t) ? `${t.progress}%` : formatBytes(t.size)}</small>
-                    {unfinished(t) && (
-                      <button className="btn ghost icon" title="Cancel" aria-label={`Cancel ${t.name}`} onClick={t.cancel}><X size={14} /></button>
-                    )}
-                  </div>
-                  {unfinished(t) && <div className="bar"><i style={{ width: `${t.progress}%` }} /></div>}
-                  {t.status === 'failed' ? <small className="bad">Failed: {t.error}</small>
-                    : t.status === 'waiting' ? <small>Connection lost. Will try again when the phone is back.</small>
-                    : !folder ? <small>{t.status === 'completed' ? 'Downloaded' : 'From the phone'}</small>
-                    : <small>{t.status === 'completed' ? 'Saved in' : 'To'} {folder}</small>}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
     </div>
   );
 }

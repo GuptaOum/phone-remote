@@ -76,6 +76,42 @@ test('Cancel stops an upload and tells the phone', async () => {
   assert.equal(l.listeners.size, 0);
 });
 
+test('a download carries on where it stopped', async () => {
+  const l = line();
+  const parts = [];
+  const get = (id) => downloadFile({ id, path: '/x', parts, send: l.send, addListener: l.addListener });
+  const first = get('a');
+  l.say(chunk('a', 0, 3, 'one '));
+  l.say({ type: '_ws_closed' });
+  await assert.rejects(first, Lost);
+  assert.equal(l.sent[0].from, undefined);
+
+  const second = get('b');
+  assert.equal(l.sent.at(-1).from, 1);
+  l.say(chunk('b', 1, 3, 'two '));
+  l.say(chunk('b', 2, 3, 'three'));
+  assert.equal(await (await second).text(), 'one two three');
+});
+
+test('a file that changed in between is fetched afresh', async () => {
+  const l = line();
+  const parts = [new Uint8Array(1)];
+  parts.total = 3;
+  const file = downloadFile({ id: 'a', path: '/x', parts, send: l.send, addListener: l.addListener });
+  l.say(chunk('a', 1, 4, 'new'));
+  await assert.rejects(file, /changed/);
+  assert.equal(parts.length, 0);
+});
+
+test('tries that get further do not use up the retries', async () => {
+  let got = 0;
+  const result = await retrying(async () => {
+    if (++got < 6) throw new Lost('again');
+    return 'done';
+  }, { isOnline: () => true, onWaiting: () => {}, reached: () => got, retries: 1, pollMs: 1 });
+  assert.equal(result, 'done');
+});
+
 test('a lost transfer runs again once the phone is back', async () => {
   let runs = 0;
   let online = false;

@@ -98,6 +98,7 @@ class ConnectionForegroundService : Service() {
     }
     private val uploadTouchedAt = mutableMapOf<String, Long>()  // guarded by synchronized(uploadSessions)
     private val cancelledDownloads = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val plainAcked = java.util.concurrent.ConcurrentHashMap<String, Int>() // as E2e.Session.acked, for unencrypted downloads
     private var _cameraFront = true
     private var locationManager: LocationManager? = null
     private val locationListener = object : LocationListener {
@@ -362,6 +363,11 @@ class ConnectionForegroundService : Service() {
                             "pf_list", "pf_media", "pf_download", "pf_delete",
                             "pf_upload_start", "pf_upload_chunk", "pf_upload_cancel" -> {
                                 handlePhoneFiles(json)
+                                return@post
+                            }
+                            "pf_chunk_ack" -> {
+                                val ackId = json.optString("id")
+                                plainAcked[ackId]?.let { plainAcked[ackId] = maxOf(it, json.optInt("index")) }
                                 return@post
                             }
                             "pf_download_cancel" -> {
@@ -1173,10 +1179,21 @@ class ConnectionForegroundService : Service() {
                             return@Runnable
                         }
                         val total = ((fileLen + chunkSize - 1) / chunkSize).toInt()
-                        var index = 0
-                        s?.acked?.put(id, -1)
-                        var sent = 0L
+                        // After a dropped connection the other side asks for the rest only.
+                        val from = json.optInt("from").coerceIn(0, total - 1)
+                        var index = from
+                        var sent = from.toLong() * chunkSize
+                        // Send only as far ahead as gets through in a couple of seconds.
+                        // The connection's "are you there?" queues behind the file, and on a
+                        // slow upload a fixed 16 pieces held it past the 10s limit, which
+                        // dropped the connection over and over.
+                        val acks: MutableMap<String, Int> = s?.acked ?: plainAcked
+                        acks[id] = from - 1
+                        val sentAt = LongArray(total)
+                        var window = 2
+                        var seen = from - 1
                         java.io.FileInputStream(file).use { fis ->
+                            fis.channel.position(sent)
                             val buf = ByteArray(chunkSize)
                             while (sent < fileLen) {
                                 if (cancelledDownloads.remove(key)) return@Runnable
@@ -1186,12 +1203,18 @@ class ConnectionForegroundService : Service() {
                                 // Encrypted downloads also wait for the browser itself, or
                                 // a slow one would pile the file up on the server.
                                 var waitedMs = 0L
-                                while ((ws?.queueSize() ?: 0L) > 256 * 1024 ||
-                                    (s != null && index - (s.acked[id] ?: -1) > 16)) {
+                                while (true) {
+                                    val acked = minOf(acks[id] ?: -1, index - 1)
+                                    if (acked > seen) {
+                                        val took = android.os.SystemClock.elapsedRealtime() - sentAt[acked]
+                                        window = if (took < 2000) minOf(window + (acked - seen), 16) else maxOf(window / 2, 1)
+                                        seen = acked
+                                    }
+                                    if ((ws?.queueSize() ?: 0L) <= 256 * 1024 && index - acked <= window) break
                                     if (cancelledDownloads.remove(key)) return@Runnable
                                     Thread.sleep(20)
                                     waitedMs += 20
-                                    if (waitedMs > 15000) {
+                                    if (waitedMs > 30000) {
                                         reply(pfErr(id, "Download aborted: connection stalled"))
                                         return@Runnable
                                     }
@@ -1209,6 +1232,7 @@ class ConnectionForegroundService : Service() {
                                     put("index", index); put("total", total)
                                     put("done", sent >= fileLen)
                                 }
+                                sentAt[index] = android.os.SystemClock.elapsedRealtime()
                                 if (s != null) sealTo(s, chunk.toString(), buf, n)
                                 else reply(chunk.put("data", android.util.Base64.encodeToString(if (n == chunkSize) buf else buf.copyOf(n), android.util.Base64.NO_WRAP)).toString())
                                 index++
@@ -1305,6 +1329,7 @@ class ConnectionForegroundService : Service() {
             } finally {
                 if (json.optString("type") == "pf_download") {
                     s?.acked?.remove(id)
+                    if (s == null) plainAcked.remove(id)
                     cancelledDownloads.remove(key)
                 }
             }

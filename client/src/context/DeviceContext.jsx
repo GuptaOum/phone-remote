@@ -8,8 +8,10 @@ const UNPAIRED_OK = new Set(['ring', 'flash']);
 
 const DeviceContext = createContext(null);
 
-// The server answers {type:'ping'} with a pong and streams frames constantly,
-// so a socket that has been silent this long is half-open (sleep, NAT drop).
+// The server answers {type:'ping'} with a pong, so a socket that has left one
+// unanswered this long is half-open (sleep, NAT drop). Measured from the ping, not
+// from the last message: browsers run a background tab's timers once a minute,
+// and a minute without asking is not a minute without an answer.
 const PING_INTERVAL_MS = 15000;
 const SILENT_SOCKET_MS = 40000;
 const RECONNECT_DELAY_MS = 2500;
@@ -101,7 +103,7 @@ export function DeviceProvider({ children }) {
     let active = true;
     let reconnectTimeout = null;
     let pingInterval = null;
-    let lastMessageAt = Date.now();
+    let unansweredSince = 0; // when we first pinged without hearing anything back
 
     const channel = new E2eChannel({
       deviceId: selectedDeviceId,
@@ -145,7 +147,7 @@ export function DeviceProvider({ children }) {
       const ws = new WebSocket(wsUrl);
       ws.binaryType = 'arraybuffer';
       socketRef.current = ws;
-      lastMessageAt = Date.now();
+      unansweredSince = 0;
 
       ws.onopen = () => {
         if (!active || socketRef.current !== ws) return;
@@ -156,7 +158,7 @@ export function DeviceProvider({ children }) {
 
       ws.onmessage = (event) => {
         if (!active || socketRef.current !== ws) return;
-        lastMessageAt = Date.now();
+        unansweredSince = 0;
         if (event.data instanceof ArrayBuffer) {
           if (channel.required) return; // pictures come encrypted, or not at all
           const bytes = new Uint8Array(event.data);
@@ -270,11 +272,13 @@ export function DeviceProvider({ children }) {
     pingInterval = setInterval(() => {
       const ws = socketRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
-      if (Date.now() - lastMessageAt > SILENT_SOCKET_MS) return abandon();
+      if (!unansweredSince) unansweredSince = Date.now();
+      else if (Date.now() - unansweredSince > SILENT_SOCKET_MS) return abandon();
       ws.send(JSON.stringify({ type: 'ping' }));
     }, PING_INTERVAL_MS);
 
-    // Network came back — don't sit out the rest of the reconnect delay.
+    // Network came back, or the user came back to the tab — don't sit out the
+    // rest of the reconnect delay.
     const handleOnline = () => {
       const ws = socketRef.current;
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
@@ -284,12 +288,14 @@ export function DeviceProvider({ children }) {
       }
       connect();
     };
+    const handleVisible = () => { if (!document.hidden) handleOnline(); };
     // Not before we know whether this phone is paired: that decides what may
     // be sent in the clear.
     channel.load().then(() => {
       if (!active) return;
       setPairKnown(selectedDeviceId);
       window.addEventListener('online', handleOnline);
+      document.addEventListener('visibilitychange', handleVisible);
       window.addEventListener('offline', abandon); // this computer lost its network
       connect();
     });
@@ -299,6 +305,7 @@ export function DeviceProvider({ children }) {
       channel.close();
       if (channelRef.current === channel) channelRef.current = null;
       window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisible);
       window.removeEventListener('offline', abandon);
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
       clearInterval(pingInterval);

@@ -598,6 +598,8 @@ function setupSignaling(wss, app) {
     ws.watchId = null;   // set for browsers — the device being controlled
 
     ws.on('pong', () => { ws.isAlive = true; });
+    // Anything received counts: on a slow link the pong queues behind a file.
+    ws.on('message', () => { ws.isAlive = true; });
 
     // Strangers who connect and never sign in must not pile up, since nginx
     // would keep each connection open for an hour.
