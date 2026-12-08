@@ -253,21 +253,24 @@ export function DeviceProvider({ children }) {
       };
     };
 
+    // The line is dead but the socket does not know: close() would wait for a
+    // close handshake that never comes, so report the loss and reconnect ourselves.
+    const abandon = () => {
+      const ws = socketRef.current;
+      if (!ws) return;
+      socketRef.current = null;
+      try { ws.close(); } catch (_) {}
+      channel.drop();
+      setWsStatus('disconnected');
+      setPhoneOnline(false);
+      emit({ type: '_ws_closed' });
+      scheduleReconnect();
+    };
+
     pingInterval = setInterval(() => {
       const ws = socketRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
-      if (Date.now() - lastMessageAt > SILENT_SOCKET_MS) {
-        // Half-open: close() would wait for a close handshake that never
-        // comes, so report the loss and reconnect ourselves.
-        socketRef.current = null;
-        try { ws.close(); } catch (_) {}
-        channel.drop();
-        setWsStatus('disconnected');
-        setPhoneOnline(false);
-        emit({ type: '_ws_closed' });
-        scheduleReconnect();
-        return;
-      }
+      if (Date.now() - lastMessageAt > SILENT_SOCKET_MS) return abandon();
       ws.send(JSON.stringify({ type: 'ping' }));
     }, PING_INTERVAL_MS);
 
@@ -287,6 +290,7 @@ export function DeviceProvider({ children }) {
       if (!active) return;
       setPairKnown(selectedDeviceId);
       window.addEventListener('online', handleOnline);
+      window.addEventListener('offline', abandon); // this computer lost its network
       connect();
     });
 
@@ -295,6 +299,7 @@ export function DeviceProvider({ children }) {
       channel.close();
       if (channelRef.current === channel) channelRef.current = null;
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', abandon);
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
       clearInterval(pingInterval);
       const ws = socketRef.current;

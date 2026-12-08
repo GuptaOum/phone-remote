@@ -1223,8 +1223,14 @@ class ConnectionForegroundService : Service() {
                         }
                         dest.parentFile?.mkdirs()
                         val tmp = java.io.File(dest.path + ".part")
+                        // Replace any stale session for this id, or for this file: a retry
+                        // after a dropped connection reuses the .part, and the old
+                        // session's cleanup would later delete it from under the new one.
+                        synchronized(uploadSessions) {
+                            uploadSessions.filterValues { it.tmp.path == tmp.path }.keys.toList()
+                        }.forEach { discardUpload(it) }
+                        discardUpload(key)
                         val stream = java.io.BufferedOutputStream(java.io.FileOutputStream(tmp))
-                        discardUpload(key)  // replace any stale session for this id
                         synchronized(uploadSessions) { uploadSessions[key] = UploadSession(tmp, dest.path, stream) }
                         touchUpload(key)
                     }

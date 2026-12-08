@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { hostname } from 'node:os';
 import { E2eChannel } from '../client/src/e2e/channel.js';
 import { uploadSealed } from '../client/src/e2e/upload.js';
+import { retrying } from '../client/src/e2e/transfer.js';
 import { store } from './store.mjs';
 
 const require = createRequire(new URL('../server/package.json', import.meta.url));
@@ -240,13 +241,14 @@ export function bridge(phones) {
 
   const uploadToPhone = async (userId, deviceId, path, buffer) => {
     const phone = get(deviceId);
-    await uploadSealed({
+    // Sent once more, from the start, if the connection drops on the way.
+    await retrying(() => uploadSealed({
       file: new Blob([buffer]),
       path,
       send: (msg, bytes) => phone.send(msg, bytes),
       addListener: (fn) => phone.listen(fn),
       onProgress: () => {},
-    });
+    }), { isOnline: () => phone.ready, onWaiting: () => {}, retries: 1, waitMs: 30000 });
     return path;
   };
 

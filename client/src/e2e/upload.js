@@ -1,8 +1,8 @@
 import { randomId } from './crypto.js';
+import { Lost, lineBroke, STALL_MS } from './transfer.js';
 
 const CHUNK = 64 * 1024;
 const WINDOW = 8;          // chunks sent ahead of the phone's acks
-const STALL_MS = 30000;
 
 /**
  * Send a file to the phone over the encrypted line. The server only relays
@@ -17,7 +17,7 @@ export async function uploadSealed({ file, path, send, addListener, onProgress }
   let wake = () => {};
 
   const off = addListener((msg) => {
-    if (msg.type === '_ws_closed' || msg.type === 'phone_disconnected') error = new Error('Connection lost');
+    if (lineBroke(msg)) error = new Lost('Connection lost');
     else if (msg.id !== id) return;
     else if (msg.type === 'pf_upload_chunk_ack') acked = Math.max(acked, msg.index);
     else if (msg.type === 'pf_upload_ok') saved = true;
@@ -34,11 +34,11 @@ export async function uploadSealed({ file, path, send, addListener, onProgress }
         new Promise((r) => { timer = setTimeout(() => r(false), STALL_MS); }),
       ]);
       clearTimeout(timer);
-      if (!woken) throw new Error('The phone stopped responding');
+      if (!woken) throw new Lost('The phone stopped responding');
     }
     if (error) throw error;
   };
-  const put = (msg, bytes) => { if (!send(msg, bytes)) throw new Error('Connection lost'); };
+  const put = (msg, bytes) => { if (!send(msg, bytes)) throw new Lost('Connection lost'); };
 
   try {
     put({ type: 'pf_upload_start', id, path, size: file.size, total });

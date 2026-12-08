@@ -80,6 +80,7 @@ const uploads = new Map();
 const plainCommands = []; // commands that reached the phone unencrypted
 let clipboard = 'nothing yet';
 let privateMode = false;
+let dropAtChunk = -1; // the phone loses its network when this piece of an upload arrives
 const CAPS = ['control_ack', 'device_status', 'ui_tree', 'clipboard', 'set_clipboard', 'e2e1'];
 const location = { type: 'location', lat: 12.5, lng: 77.5, accuracy: 10, altitude: 900, timestamp: Date.now() };
 const nodes = Array.from({ length: 60 }, (_, i) => ({ text: `Row number ${i}`, cls: 'TextView', x: 0.5, y: (i + 1) / 62, clickable: true }));
@@ -118,6 +119,12 @@ async function command(m, bytes, sealed) {
     case 'pf_upload_start': uploads.set(m.id, { path: m.path, parts: [] }); return undefined;
     case 'pf_upload_chunk': {
       const u = uploads.get(m.id);
+      if (m.index === dropAtChunk) {
+        dropAtChunk = -1;
+        phoneSocket.terminate();
+        setTimeout(openPhone, 1500);
+        return undefined;
+      }
       u.parts[m.index] = sealed ? Buffer.from(bytes) : Buffer.from(m.data, 'base64');
       reply({ type: 'pf_upload_chunk_ack', id: m.id, index: m.index });
       if (m.done) {
@@ -130,11 +137,9 @@ async function command(m, bytes, sealed) {
   }
 }
 
-async function startPhone() {
+async function openPhone() {
   phoneSocket = new WebSocket(`ws://127.0.0.1:${SERVER_PORT}`);
   await new Promise((r) => phoneSocket.on('open', r));
-  sim = await new SimPhone(DEVICE, raw).init();
-  sim.onSealed = (obj, bytes) => command(obj, bytes, true);
   phoneSocket.on('message', (data, isBinary) => {
     if (isBinary) return;
     const m = JSON.parse(data);
@@ -150,7 +155,9 @@ async function startPhone() {
   raw({ type: 'auth', token });
   await until('the phone to register', async () => (await (await fetch(`${direct}/api/devices`, { headers: { authorization: `Bearer ${token}` } })).json()).devices.some((d) => d.online));
 }
-await startPhone();
+sim = await new SimPhone(DEVICE, raw).init();
+sim.onSealed = (obj, bytes) => command(obj, bytes, true);
+await openPhone();
 
 // ── The helper: sign in and pair, as a person would ─────────────────────────
 const home = join(tmp, 'helper');
@@ -279,6 +286,15 @@ try {
   assert.match(helperFiles.downloadUrl, /^http:\/\/127\.0\.0\.1:/, 'the file link stays on this computer');
   assert.ok(!serverLog.includes('secret words'));
   console.log('ok  helper: files go both ways intact');
+
+  dropAtChunk = 5;
+  const again = JSON.parse(text(await encrypted('send_local_file', { ...d, name: 'after-drop.bin' })));
+  const resent = await fetch(again.upload_url, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: bigFile });
+  assert.ok(resent.ok, await resent.text());
+  assert.equal(dropAtChunk, -1, 'the connection did drop');
+  assert.ok(received.get(`${ROOT}/Download/after-drop.bin`)?.equals(bigFile), 'the file sent again matches');
+  assert.deepEqual(plainCommands, []);
+  console.log('ok  helper: a send cut off by a dropped connection is sent again');
 
   console.log(`\nTime in ms (median of ${RUNS}, ${DELAY_MS} ms round trip to the server)`);
   console.log('| Task | Link | Encrypted helper |\n|---|---|---|');

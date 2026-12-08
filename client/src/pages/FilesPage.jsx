@@ -4,6 +4,8 @@ import { useAuth } from '../context/AuthContext';
 import { useDevice } from '../context/DeviceContext';
 import { PairFirst } from '../components/EncryptionBadge';
 import { uploadSealed } from '../e2e/upload';
+import { downloadFile, retrying } from '../e2e/transfer';
+import { randomId } from '../e2e/crypto';
 import { useVault } from '../e2e/useVault';
 import { isLockedName, plainSize } from '../e2e/vault';
 import { FolderTree } from '../components/FolderTree';
@@ -32,6 +34,8 @@ function useSaved(key, first) {
   const [value, setValue] = useState(() => localStorage.getItem(key) || first);
   return [value, (v) => { localStorage.setItem(key, v); setValue(v); }];
 }
+
+const unfinished = (t) => t.status === 'running' || t.status === 'waiting';
 
 const shortPath = (path) => path.replace(PHONE_ROOT, '').replace(/^\//, '') || 'the phone';
 
@@ -94,9 +98,9 @@ export default function FilesPage() {
   const [folders, setFolders] = useState({}); // path -> the names of the folders in it
   const [phoneFiles, setPhoneFiles] = useState([]);
   const [loadingPhone, setLoadingPhone] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState(null); // { id, name, percent }
 
-  const [transfers, setTransfers] = useState([]); // Array of { id, name, size, dest, progress, status, error, timestamp }
+  // { id, name, size, dest (uploads only), progress, status: running|waiting|completed|failed, error }
+  const [transfers, setTransfers] = useState([]);
   const fileInputRef = useRef(null);
 
   // Server storage
@@ -109,9 +113,16 @@ export default function FilesPage() {
   const storage = useVault(activeTab === 'storage');
   const vault = storage.vault;
 
-  const activeDownloadsRef = useRef(new Map());
   const phonePathRef = useRef(phonePath);
   phonePathRef.current = phonePath;
+  const phoneOnlineRef = useRef(phoneOnline);
+  phoneOnlineRef.current = phoneOnline;
+  // Aborted on leaving the page, or switching phones: nothing is retried after that.
+  const leaving = useRef(null);
+  useEffect(() => {
+    leaving.current = new AbortController();
+    return () => leaving.current.abort();
+  }, []);
 
   // Every folder is a step in the browser's history, so Back goes to the one before.
   // The path is kept in the history's state, not in the address: nginx logs addresses.
@@ -180,12 +191,28 @@ export default function FilesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, phonePath]);
 
-  const handlePhoneDownload = (entry) => {
-    const id = Math.random().toString(36).slice(2);
-    activeDownloadsRef.current.set(id, { name: entry.name, parts: [], total: 1 });
-    setDownloadProgress({ id, name: entry.name, percent: 0 });
-    sendRaw({ type: 'pf_download', path: entry.path, id });
+  /** One row in the transfers list, tried again if the connection drops. */
+  const transfer = async (row, run) => {
+    const id = randomId();
+    const patch = (changes) => setTransfers((prev) => prev.map((t) => (t.id === id ? { ...t, ...changes } : t)));
+    const { signal } = leaving.current;
+    setTransfers((prev) => [{ ...row, id, progress: 0, status: 'running', error: null }, ...prev]);
+    try {
+      await retrying(() => {
+        patch({ status: 'running', progress: 0 });
+        return run((progress) => patch({ progress }), signal);
+      }, { isOnline: () => phoneOnlineRef.current, onWaiting: () => patch({ status: 'waiting' }), signal });
+      patch({ status: 'completed', progress: 100 });
+      return true;
+    } catch (err) {
+      patch({ status: 'failed', error: err.message });
+      return false;
+    }
   };
+
+  const handlePhoneDownload = (entry) => transfer({ name: entry.name, size: entry.size }, async (onProgress, signal) => {
+    saveBlob(await downloadFile({ path: entry.path, send: sendRaw, addListener, onProgress, signal }), entry.name);
+  });
 
   const handlePhoneDelete = (entry) => {
     if (!window.confirm(`Delete "${entry.name}" from the phone?`)) return;
@@ -210,8 +237,6 @@ export default function FilesPage() {
         case '_ws_closed':
           setLoadingPhone(false);
           setPhoneFiles([]);
-          setDownloadProgress(null);
-          activeDownloadsRef.current.clear();
           break;
 
         case 'pf_list_result':
@@ -226,58 +251,9 @@ export default function FilesPage() {
           requestPhoneFiles(phonePath);
           break;
 
-        case 'pf_chunk': {
-          const dl = activeDownloadsRef.current.get(msg.id);
-          if (dl) {
-            dl.parts[msg.index] = msg.bytes || Uint8Array.from(atob(msg.data), (c) => c.charCodeAt(0));
-            dl.total = msg.total || 1;
-            const pct = Math.round(((msg.index + 1) / dl.total) * 100);
-            if (!dl.show) setDownloadProgress({ id: msg.id, name: dl.name, percent: pct });
-
-            if (msg.done) {
-              // A lost piece would save a broken file without saying so.
-              for (let i = 0; i < dl.total; i++) {
-                if (dl.parts[i]) continue;
-                activeDownloadsRef.current.delete(msg.id);
-                if (dl.show) return;
-                setDownloadProgress(null);
-                toast(`Part of "${dl.name}" was lost on the way. Download it again.`);
-                return;
-              }
-              const totalLen = dl.parts.reduce((sum, p) => sum + (p ? p.length : 0), 0);
-              const bytes = new Uint8Array(totalLen);
-              let offset = 0;
-              for (const p of dl.parts) {
-                if (p) {
-                  bytes.set(p, offset);
-                  offset += p.length;
-                }
-              }
-              const blob = new Blob([bytes]);
-              activeDownloadsRef.current.delete(msg.id);
-              if (dl.show) {
-                dl.show(blob);
-              } else {
-                saveBlob(blob, dl.name);
-                setDownloadProgress(null);
-              }
-            }
-          }
-          break;
-        }
-
         case 'pf_error':
-          if (String(msg.id).startsWith('up-')) break; // the transfer list shows it
-          if (String(msg.id).startsWith('tree-')) break; // a folder that cannot be opened
-          if (String(msg.id).startsWith('look-')) { // no preview, then
-            activeDownloadsRef.current.delete(msg.id);
-            break;
-          }
+          if (/^(up|dl|look|tree)-/.test(String(msg.id))) break; // whoever asked handles it
           setLoadingPhone(false);
-          if (activeDownloadsRef.current.has(msg.id)) {
-            activeDownloadsRef.current.delete(msg.id);
-            setDownloadProgress(null);
-          }
           toast(`The phone says: ${msg.error || 'Operation failed'}`);
           break;
 
@@ -287,40 +263,13 @@ export default function FilesPage() {
     });
   }, [addListener, phonePath, activeTab, requestPhoneFiles, selectedDeviceId]);
 
-  // Leaving the page: stop the phone from streaming downloads nobody will save.
-  useEffect(() => {
-    const downloads = activeDownloadsRef.current;
-    return () => {
-      for (const id of downloads.keys()) sendRaw({ type: 'pf_download_cancel', id });
-      downloads.clear();
-    };
-  }, [sendRaw]);
-
   // ── Sending files to the phone ────────────────────────────────────────────
 
   const uploadFileToPhone = async (file, destDirectory) => {
     const destPath = joinPhonePath(destDirectory, file.name);
-    const transferId = Math.random().toString(36).slice(2);
 
-    const newTransfer = {
-      id: transferId,
-      name: file.name,
-      size: file.size,
-      dest: destPath,
-      progress: 0,
-      status: 'uploading',
-      error: null,
-      timestamp: Date.now(),
-    };
-
-    setTransfers((prev) => [newTransfer, ...prev]);
-
-    const showProgress = (pct) => setTransfers((prev) =>
-      prev.map((t) => (t.id === transferId ? { ...t, progress: pct } : t))
-    );
-
-    try {
-      if (e2e.required) await uploadSealed({ file, path: destPath, send: sendRaw, addListener, onProgress: showProgress });
+    const sent = await transfer({ name: file.name, size: file.size, dest: destPath }, async (onProgress) => {
+      if (e2e.required) await uploadSealed({ file, path: destPath, send: sendRaw, addListener, onProgress });
       else await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const url = `/api/phone-files/upload?deviceId=${encodeURIComponent(selectedDeviceId)}&path=${encodeURIComponent(destPath)}`;
@@ -331,7 +280,7 @@ export default function FilesPage() {
 
         xhr.upload.onprogress = (e) => {
           if (e.lengthComputable) {
-            showProgress(Math.round((e.loaded / e.total) * 100));
+            onProgress(Math.round((e.loaded / e.total) * 100));
           }
         };
 
@@ -350,20 +299,10 @@ export default function FilesPage() {
         xhr.onerror = () => reject(new Error('Network connection error'));
         xhr.send(file);
       });
+    });
 
-      setTransfers((prev) =>
-        prev.map((t) => (t.id === transferId ? { ...t, progress: 100, status: 'completed' } : t))
-      );
-
-      // Still looking at that folder? Show the new file.
-      if (phonePathRef.current === destDirectory) requestPhoneFiles(destDirectory);
-    } catch (err) {
-      setTransfers((prev) =>
-        prev.map((t) =>
-          t.id === transferId ? { ...t, status: 'failed', error: err.message } : t
-        )
-      );
-    }
+    // Still looking at that folder? Show the new file.
+    if (sent && phonePathRef.current === destDirectory) requestPhoneFiles(destDirectory);
   };
 
   // Android keeps the top of its storage tidy: files sent from there go to Download.
@@ -373,7 +312,7 @@ export default function FilesPage() {
   };
 
   const clearCompletedTransfers = () => {
-    setTransfers((prev) => prev.filter((t) => t.status === 'uploading'));
+    setTransfers((prev) => prev.filter(unfinished));
   };
 
   // ── Server storage ────────────────────────────────────────────────────────
@@ -464,22 +403,22 @@ export default function FilesPage() {
   useEffect(() => {
     if (!lookAt) return undefined;
     let here = true;
-    const downloads = activeDownloadsRef.current;
-    const id = `look-${Math.random().toString(36).slice(2)}`;
+    const stop = new AbortController();
     let url = null;
     if (activeTab === 'storage') {
       loadThumb(lookAt).then((u) => { if (here) setPreview(u); });
     } else {
-      const show = (blob) => thumbnail(blob).then((u) => {
-        if (here) setPreview(url = u);
-        else URL.revokeObjectURL(u);
-      }).catch(() => {});
-      downloads.set(id, { name: lookAt.name, parts: [], total: 1, show });
-      sendRaw({ type: 'pf_download', path: lookAt.path, id });
+      downloadFile({ id: `look-${randomId()}`, path: lookAt.path, send: sendRaw, addListener, signal: stop.signal })
+        .then(thumbnail)
+        .then((u) => {
+          if (here) setPreview(url = u);
+          else URL.revokeObjectURL(u);
+        })
+        .catch(() => {}); // no preview, then
     }
     return () => {
       here = false;
-      if (downloads.delete(id)) sendRaw({ type: 'pf_download_cancel', id });
+      stop.abort();
       if (url) URL.revokeObjectURL(url);
       setPreview(null);
     };
@@ -574,7 +513,7 @@ export default function FilesPage() {
   const needsPassword = storage.status !== 'open' && storage.status !== 'loading';
   const phoneSegments = phonePath.replace(PHONE_ROOT, '').split('/').filter(Boolean);
   const pcSegments = pcPath.split('/').filter(Boolean);
-  const sending = transfers.filter((t) => t.status === 'uploading').length;
+  const busy = transfers.filter(unfinished).length;
 
   const all = onPhone ? phoneFiles : pcFiles;
   const hidden = hiddenCount(all);
@@ -760,31 +699,28 @@ export default function FilesPage() {
 
       {dragging && <div className="drop">{onPhone ? `Drop to send to ${shortPath(uploadDir)}` : 'Drop to encrypt and upload'}</div>}
 
-      {(downloadProgress || transfers.length > 0) && (
+      {transfers.length > 0 && (
         <div className="transfers" role="status">
           <header>
-            {sending || downloadProgress ? 'Transferring' : 'Transfers'}
-            {transfers.length > sending
+            {busy ? 'Transferring' : 'Transfers'}
+            {transfers.length > busy
               ? <button className="btn ghost" onClick={clearCompletedTransfers}>Clear</button>
               : <span style={{ height: 34 }} />}
           </header>
           <ul>
-            {downloadProgress && (
-              <li>
-                <div><b>{downloadProgress.name}</b><small>{downloadProgress.percent}%</small></div>
-                <div className="bar"><i style={{ width: `${downloadProgress.percent}%` }} /></div>
-                <small>From the phone</small>
-              </li>
-            )}
-            {transfers.map((t) => (
-              <li key={t.id}>
-                <div><b title={t.name}>{t.name}</b><small>{t.status === 'uploading' ? `${t.progress}%` : formatBytes(t.size)}</small></div>
-                {t.status === 'uploading' && <div className="bar"><i style={{ width: `${t.progress}%` }} /></div>}
-                {t.status === 'failed'
-                  ? <small className="bad">Failed: {t.error}</small>
-                  : <small>{t.status === 'completed' ? 'Saved in' : 'To'} {shortPath(t.dest.slice(0, t.dest.lastIndexOf('/')))}</small>}
-              </li>
-            ))}
+            {transfers.map((t) => {
+              const folder = t.dest && shortPath(t.dest.slice(0, t.dest.lastIndexOf('/')));
+              return (
+                <li key={t.id}>
+                  <div><b title={t.name}>{t.name}</b><small>{unfinished(t) ? `${t.progress}%` : formatBytes(t.size)}</small></div>
+                  {unfinished(t) && <div className="bar"><i style={{ width: `${t.progress}%` }} /></div>}
+                  {t.status === 'failed' ? <small className="bad">Failed: {t.error}</small>
+                    : t.status === 'waiting' ? <small>Connection lost. Will try again when the phone is back.</small>
+                    : !folder ? <small>{t.status === 'completed' ? 'Downloaded' : 'From the phone'}</small>
+                    : <small>{t.status === 'completed' ? 'Saved in' : 'To'} {folder}</small>}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
