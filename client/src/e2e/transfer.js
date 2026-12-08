@@ -52,6 +52,7 @@ export function downloadFile({
       end(null, new Blob(parts));
     });
     signal?.addEventListener('abort', cancel);
+    if (signal?.aborted) return cancel();
     wait();
     if (!send({ type: 'pf_download', path, id })) end(new Lost('Connection lost'));
   });

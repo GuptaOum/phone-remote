@@ -16,7 +16,7 @@ import { Empty, formatBytes, toast } from '../components/ui';
 import { Thumbs, thumbnail } from '../lib/thumbs';
 import {
   Smartphone, Upload, Download, Trash2, RefreshCw, Search, Lock, Loader2, LayoutGrid, List, FolderOpen,
-  Camera, Image as ImageIcon, FileText, ArrowDownToLine, ArrowLeft, Film, Music, PanelLeftClose, PanelLeftOpen,
+  Camera, Image as ImageIcon, FileText, ArrowDownToLine, ArrowLeft, Film, Music, PanelLeftClose, PanelLeftOpen, X,
 } from 'lucide-react';
 
 const PHONE_ROOT = '/storage/emulated/0';
@@ -99,7 +99,7 @@ export default function FilesPage() {
   const [phoneFiles, setPhoneFiles] = useState([]);
   const [loadingPhone, setLoadingPhone] = useState(false);
 
-  // { id, name, size, dest (uploads only), progress, status: running|waiting|completed|failed, error }
+  // { id, name, size, dest (uploads only), progress, status: running|waiting|completed|failed, error, cancel }
   const [transfers, setTransfers] = useState([]);
   const fileInputRef = useRef(null);
 
@@ -195,12 +195,17 @@ export default function FilesPage() {
   const transfer = async (row, run) => {
     const id = randomId();
     const patch = (changes) => setTransfers((prev) => prev.map((t) => (t.id === id ? { ...t, ...changes } : t)));
-    const { signal } = leaving.current;
-    setTransfers((prev) => [{ ...row, id, progress: 0, status: 'running', error: null }, ...prev]);
+    const stop = new AbortController(); // the row's Cancel button
+    const signal = AbortSignal.any([leaving.current.signal, stop.signal]);
+    const cancel = () => {
+      stop.abort();
+      setTransfers((prev) => prev.filter((t) => t.id !== id));
+    };
+    setTransfers((prev) => [{ ...row, id, progress: 0, status: 'running', error: null, cancel }, ...prev]);
     try {
       await retrying(() => {
         patch({ status: 'running', progress: 0 });
-        return run((progress) => patch({ progress }), signal);
+        return run((progress) => patch({ progress }), signal, stop.signal);
       }, { isOnline: () => phoneOnlineRef.current, onWaiting: () => patch({ status: 'waiting' }), signal });
       patch({ status: 'completed', progress: 100 });
       return true;
@@ -268,8 +273,9 @@ export default function FilesPage() {
   const uploadFileToPhone = async (file, destDirectory) => {
     const destPath = joinPhonePath(destDirectory, file.name);
 
-    const sent = await transfer({ name: file.name, size: file.size, dest: destPath }, async (onProgress) => {
-      if (e2e.required) await uploadSealed({ file, path: destPath, send: sendRaw, addListener, onProgress });
+    // Only Cancel stops an upload: it carries on when the page is left.
+    const sent = await transfer({ name: file.name, size: file.size, dest: destPath }, async (onProgress, _, cancelled) => {
+      if (e2e.required) await uploadSealed({ file, path: destPath, send: sendRaw, addListener, onProgress, signal: cancelled });
       else await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const url = `/api/phone-files/upload?deviceId=${encodeURIComponent(selectedDeviceId)}&path=${encodeURIComponent(destPath)}`;
@@ -712,7 +718,13 @@ export default function FilesPage() {
               const folder = t.dest && shortPath(t.dest.slice(0, t.dest.lastIndexOf('/')));
               return (
                 <li key={t.id}>
-                  <div><b title={t.name}>{t.name}</b><small>{unfinished(t) ? `${t.progress}%` : formatBytes(t.size)}</small></div>
+                  <div>
+                    <b title={t.name}>{t.name}</b>
+                    <small>{unfinished(t) ? `${t.progress}%` : formatBytes(t.size)}</small>
+                    {unfinished(t) && (
+                      <button className="btn ghost icon" title="Cancel" aria-label={`Cancel ${t.name}`} onClick={t.cancel}><X size={14} /></button>
+                    )}
+                  </div>
                   {unfinished(t) && <div className="bar"><i style={{ width: `${t.progress}%` }} /></div>}
                   {t.status === 'failed' ? <small className="bad">Failed: {t.error}</small>
                     : t.status === 'waiting' ? <small>Connection lost. Will try again when the phone is back.</small>

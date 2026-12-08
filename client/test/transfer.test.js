@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { downloadFile, retrying, Lost } from '../src/e2e/transfer.js';
+import { uploadSealed } from '../src/e2e/upload.js';
 
 /** A phone that only sends what the test tells it to. */
 function line() {
@@ -49,6 +50,30 @@ test('a download that goes silent fails', async () => {
   const file = downloadFile({ id: 'a', path: '/x', send: l.send, addListener: l.addListener, stallMs: 20 });
   l.say(chunk('a', 0, 2, 'hel'));
   await assert.rejects(file, /stopped responding/);
+});
+
+test('Cancel stops a download and tells the phone', async () => {
+  const l = line();
+  const stop = new AbortController();
+  const file = downloadFile({ id: 'a', path: '/x', send: l.send, addListener: l.addListener, signal: stop.signal });
+  l.say(chunk('a', 0, 2, 'hel'));
+  stop.abort();
+  await assert.rejects(file, /Cancelled/);
+  assert.deepEqual(l.sent.at(-1), { type: 'pf_download_cancel', id: 'a' });
+  assert.equal(l.listeners.size, 0);
+});
+
+test('Cancel stops an upload and tells the phone', async () => {
+  const l = line();
+  const stop = new AbortController();
+  const file = new Blob([new Uint8Array(2 * 1024 * 1024)]); // more than goes out unanswered
+  const upload = uploadSealed({ file, path: '/x', send: l.send, addListener: l.addListener, onProgress: () => {}, signal: stop.signal });
+  await new Promise((r) => setTimeout(r, 50));
+  stop.abort();
+  await assert.rejects(upload, (e) => e.message === 'Cancelled' && !(e instanceof Lost)); // not retried
+  assert.equal(l.sent.at(-1).type, 'pf_upload_cancel');
+  assert.ok(l.sent.length < 15);
+  assert.equal(l.listeners.size, 0);
 });
 
 test('a lost transfer runs again once the phone is back', async () => {

@@ -8,7 +8,7 @@ const WINDOW = 8;          // chunks sent ahead of the phone's acks
  * Send a file to the phone over the encrypted line. The server only relays
  * small sealed chunks, so it neither sees the file nor holds it in memory.
  */
-export async function uploadSealed({ file, path, send, addListener, onProgress }) {
+export async function uploadSealed({ file, path, send, addListener, onProgress, signal }) {
   const id = `up-${randomId()}`;
   const total = Math.max(1, Math.ceil(file.size / CHUNK));
   let acked = -1;
@@ -24,6 +24,9 @@ export async function uploadSealed({ file, path, send, addListener, onProgress }
     else if (msg.type === 'pf_error') error = new Error(msg.error || 'The phone refused the file');
     wake();
   });
+
+  const cancel = () => { error = new Error('Cancelled'); wake(); };
+  signal?.addEventListener('abort', cancel);
 
   const until = async (done) => {
     while (!done()) {
@@ -41,6 +44,7 @@ export async function uploadSealed({ file, path, send, addListener, onProgress }
   const put = (msg, bytes) => { if (!send(msg, bytes)) throw new Lost('Connection lost'); };
 
   try {
+    if (signal?.aborted) throw new Error('Cancelled');
     put({ type: 'pf_upload_start', id, path, size: file.size, total });
     for (let i = 0; i < total; i++) {
       await until(() => i - acked <= WINDOW);
@@ -54,5 +58,6 @@ export async function uploadSealed({ file, path, send, addListener, onProgress }
     throw e;
   } finally {
     off();
+    signal?.removeEventListener('abort', cancel);
   }
 }
