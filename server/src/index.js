@@ -37,7 +37,8 @@ async function main() {
       'X-Frame-Options': 'DENY',
       'Content-Security-Policy': "frame-ancestors 'none'",
       'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer',
+      // OpenStreetMap's tile servers refuse requests with no Referer, so send the site name only.
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
       'Strict-Transport-Security': 'max-age=31536000',
     });
     next();
