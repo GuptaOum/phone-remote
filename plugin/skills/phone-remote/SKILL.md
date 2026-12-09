@@ -40,8 +40,25 @@ Say the result in one line ("Phone online, Accessibility on, unlocked, showing
 Settings") and go on with the task. If a step fails, report the exact error
 text, name the likely cause (not paired, Private mode refusing a plain
 connection, phone locked, helper not running) and stop instead of guessing.
-In the encrypted option, "not paired" or a refusal means the user must run
-`node agent/index.mjs pair` and type the phone's second code.
+
+### Not paired? Remind the user and show these steps
+
+Pairing is needed when the encrypted tools say a phone "is on this account but
+not paired with this computer", list no device although the phone is online,
+or refuse with "not paired". It also happens after the phone app is
+reinstalled. Do not retry the tool and do not switch to unencrypted tools to
+get around it. Tell the user why, show these steps as written, and wait:
+
+1. On the PC, in the phone-remote folder, run `node agent/index.mjs pair`
+2. On the phone, open Phone Remote, tap the lock at the top, then
+   **Pair a browser**
+3. On the PC, press Enter
+4. Type the code the PC shows into the phone
+5. Type the code the phone then shows into the PC
+6. Start a new chat and ask again
+
+The user types both codes themselves. Never run the pairing or type a code for
+them.
 
 When the user says "test the connection" or "run the smoke test", also run,
 in order, and report pass or fail for each: `take_screenshot`, `get_ui_tree`,
