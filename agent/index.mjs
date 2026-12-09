@@ -93,10 +93,16 @@ async function pair() {
   await phone.channel.startPairing();
   const code = await compared;
   console.error(`\n    ${code}\n`);
-  const yes = (await ask(rl, 'Type this code into your phone. When it says it is paired, type y here: ')).toLowerCase();
+  console.error('Type this code into your phone. The phone then shows a code of its own.');
+  let paired = false;
+  for (let tries = 0; tries < 3 && !paired; tries++) {
+    const typed = await ask(rl, "Type the phone's code here (empty to cancel): ");
+    if (!typed.trim()) break;
+    paired = await phone.channel.confirmPairing(typed);
+    if (!paired) console.error("That is not the phone's code.");
+  }
   rl.close();
-  if (yes === 'y' || yes === 'yes') {
-    await phone.channel.confirmPairing();
+  if (paired) {
     console.error('Paired. Add the helper to your AI app (see agent/README.md).');
   } else {
     phone.channel.cancelPairing();

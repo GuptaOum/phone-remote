@@ -198,7 +198,17 @@ class _EncryptionScreenState extends State<EncryptionScreen> {
       case 'done':
         return [
           _title('Paired with ${_status['name']}', color: _green),
-          _text('Now press “My phone says paired” in the browser, if you have not yet.'),
+          _text('Type this code into the browser to finish:'),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: SelectableText(
+              '${_status['confirm'] ?? ''}'.replaceAllMapped(RegExp(r'^(\d{3})'), (m) => '${m[1]} '),
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold, letterSpacing: 8),
+            ),
+          ),
+          _text('Private mode is now on: only paired browsers and the encrypted helper can use this phone. '
+              'You can turn it off below.'),
           _button('Done', () => _call('e2ePairCancel'), primary: false),
         ];
       case 'failed':

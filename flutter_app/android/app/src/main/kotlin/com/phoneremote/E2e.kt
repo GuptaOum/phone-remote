@@ -130,7 +130,7 @@ object E2e {
         }
         // While the code is on screen nobody may operate the phone remotely:
         // a dishonest server must not be able to type the code and accept it.
-        if (pairingActive()) return type in PLAIN_WATCH || type.startsWith("pf_")
+        if (pairingActive()) return type in PLAIN_WATCH
         return true
     }
 
@@ -229,6 +229,8 @@ object E2e {
                         return refuse("rejected")
                     }
                     pair.browserPub = pub
+                    pair.browserNonce = nonce
+                    pair.deviceId = deviceId
                     pair.name = msg.optString("name").filter { !it.isISOControl() }.take(40).ifBlank { "Browser" }
                     pair.code = E2eCrypto.pairCode(
                         deviceId, pid, pub, E2eCrypto.rawPublic(identity().public), nonce, pair.nonce!!)
@@ -251,11 +253,15 @@ object E2e {
         var state = PairState.IDLE
         var deadline = 0L
         var pid: String? = null
+        var deviceId = ""
+        var browserNonce: ByteArray? = null
         var commit: ByteArray? = null
         var nonce: ByteArray? = null
         var browserPub: ByteArray? = null
         var name = ""
         var code = ""
+        /** Shown after the phone accepts: the browser checks it, so it knows it reached this phone. */
+        var confirm = ""
         var wrong = 0
         var reason = ""
         var send: ((String, JSONObject.() -> Unit) -> Unit)? = null
@@ -306,8 +312,14 @@ object E2e {
         val pub = p.browserPub!!
         peers[b64(E2eCrypto.keyId(pub))] = Peer(pub, p.name, System.currentTimeMillis())
         savePeers()
+        // Paired means private: from now on only paired browsers may operate the phone.
+        // The user can turn it off on the Encryption screen.
+        isPrivate = true
+        prefs!!.edit().putBoolean("private", true).commit()
         p.send?.invoke("pair_done") {}
-        pair = Pair().apply { state = PairState.DONE; name = p.name }
+        val confirm = E2eCrypto.confirmCode(
+            p.deviceId, p.pid!!, pub, E2eCrypto.rawPublic(identity().public), p.browserNonce!!, p.nonce!!)
+        pair = Pair().apply { state = PairState.DONE; name = p.name; this.confirm = confirm }
         return true
     }
 
@@ -335,6 +347,7 @@ object E2e {
             "private" to isPrivate,
             "state" to state.name.lowercase(java.util.Locale.ROOT),
             "name" to pair.name,
+            "confirm" to pair.confirm,
             "reason" to pair.reason,
             "peers" to peers.map { (bid, p) ->
                 mapOf("id" to bid, "name" to p.name, "at" to p.at,

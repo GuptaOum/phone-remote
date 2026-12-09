@@ -85,6 +85,13 @@ export async function pairCode({ deviceId, pid, browserPub, phonePub, browserNon
   return n.toString().padStart(6, '0');
 }
 
+/** The phone shows this once it accepted the code; the browser checks it. */
+export async function confirmCode({ deviceId, pid, browserPub, phonePub, browserNonce, phoneNonce }) {
+  const h = await transcript('pair ok', deviceId, pid, browserPub, phonePub, browserNonce, phoneNonce);
+  const n = new DataView(h.buffer).getBigUint64(0) % 1000000n;
+  return n.toString().padStart(6, '0');
+}
+
 // ── Session ─────────────────────────────────────────────────────────────────
 
 /**

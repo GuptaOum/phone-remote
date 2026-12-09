@@ -8,20 +8,27 @@ if (JWT_SECRET === 'dev-secret-change-me-in-production') {
 
 const TOKEN_TTL = process.env.TOKEN_TTL || '30d';
 
-function signToken(user, expiresIn = TOKEN_TTL) {
-  return jwt.sign({ uid: user.id, email: user.email, ver: user.token_version || 0 }, JWT_SECRET, { expiresIn });
+/** `aud: 'mcp'` makes a token for AI tools only: see authenticate(). */
+function signToken(user, expiresIn = TOKEN_TTL, { aud } = {}) {
+  return jwt.sign({ uid: user.id, email: user.email, ver: user.token_version || 0, ...(aud ? { aud } : {}) },
+    JWT_SECRET, { expiresIn });
 }
 
 /**
  * The token's payload, or null if it is forged or expired, its account is gone,
  * or the account has signed out everywhere since it was issued. Tokens from
  * before versions existed carry none and count as version 0.
+ *
+ * Tokens given to AI connectors (aud 'mcp') work only where `mcp` is set: the
+ * /mcp endpoint. Not for files, devices, sign-out or the socket, so one cannot
+ * pose as the phone or run the account.
  */
-async function authenticate(token) {
+async function authenticate(token, { mcp = false } = {}) {
   if (!token || typeof token !== 'string') return null;
   let payload;
   try { payload = jwt.verify(token, JWT_SECRET); }
   catch { return null; }
+  if (payload.aud === 'mcp' && !mcp) return null;
   const user = await db.getUserById(payload.uid);
   return user && (payload.ver || 0) === user.token_version ? payload : null;
 }

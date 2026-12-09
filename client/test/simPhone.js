@@ -1,6 +1,6 @@
 // The phone's side of the protocol (E2e.kt) for tests.
 import {
-  newKeyPair, keyId, transcript, pairCode, deriveSession, randomBytes, sameBytes, toBase64, fromBase64,
+  newKeyPair, keyId, transcript, pairCode, confirmCode, deriveSession, randomBytes, sameBytes, toBase64, fromBase64,
 } from '../src/e2e/crypto.js';
 
 export class SimPhone {
@@ -28,9 +28,11 @@ export class SimPhone {
       const nonce = fromBase64(m.nonce);
       if (!sameBytes(fromBase64(this.pair.commit), await transcript('commit', m.pid, pub, nonce))) throw new Error('tampered');
       this.pair.pub = pub;
-      this.code = await pairCode({
+      const parts = {
         deviceId: this.deviceId, pid: m.pid, browserPub: pub, phonePub: this.id.pub, browserNonce: nonce, phoneNonce: this.pair.nonce,
-      });
+      };
+      this.code = await pairCode(parts);
+      this.confirmCode = await confirmCode(parts);
       return;
     }
     if (m.step === 'hello') {

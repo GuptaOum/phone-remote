@@ -200,7 +200,7 @@ await pairing.answer('Then press Enter', '');
 await until('the pairing code', () => sim.code && /\b\d{6}\b/.test(pairing.err));
 assert.equal(pairing.err.match(/\b(\d{6})\b/)[1], sim.code, 'both sides show the same code');
 await sim.confirm();
-await pairing.answer('type y here', 'y');
+await pairing.answer("phone's code here", sim.confirmCode);
 assert.equal(await pairing.exit, 0, pairing.err);
 
 // ── Two AI clients ──────────────────────────────────────────────────────────

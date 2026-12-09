@@ -6,7 +6,7 @@
  * handshake shows as an error; it never falls back to plain text.
  */
 import {
-  newKeyPair, deriveSession, pairCommit, pairCode, randomBytes, randomId, toBase64, fromBase64, sameBytes,
+  newKeyPair, deriveSession, pairCommit, pairCode, confirmCode, randomBytes, randomId, toBase64, fromBase64, sameBytes,
 } from './crypto.js';
 
 const HELLO_TIMEOUT_MS = 8000;
@@ -28,6 +28,7 @@ const PLAIN_IN = new Set([
 ]);
 // What a phone may send inside the encrypted line.
 const SEALED_IN = new Set([
+  'caps', 'private_mode',
   'pf_list_result', 'pf_chunk', 'pf_upload_ok', 'pf_upload_chunk_ack', 'pf_delete_ok', 'pf_error',
   'location', 'screenshot_result', 'screenshot_error',
 ]);
@@ -251,10 +252,14 @@ export class E2eChannel {
     // Only the first answer counts: a second could steer the code.
     if (msg.step !== 'pair_key' || pair.phonePub) return;
     pair.phonePub = fromBase64(msg.id);
-    const code = await pairCode({
+    const parts = {
       deviceId: this.#deviceId, pid: pair.pid, browserPub: this.#identity.pub, phonePub: pair.phonePub,
       browserNonce: pair.nonce, phoneNonce: fromBase64(msg.nonce),
-    });
+    };
+    const code = await pairCode(parts);
+    // The phone shows this only after the user's code matched there. Typing it
+    // here proves the key above is the phone's, not one the server put in.
+    pair.confirm = await confirmCode(parts);
     if (this.#pair !== pair) return;
     clearTimeout(this.#pairTimer);
     this.#raw({
@@ -264,13 +269,22 @@ export class E2eChannel {
     this.#setPairing({ step: 'compare', code });
   }
 
-  /** The user says the phone accepted the code. */
-  async confirmPairing() {
+  /**
+   * `typed` is the code the phone shows once it accepted. True when paired;
+   * false when it does not match (after three, pairing fails).
+   */
+  async confirmPairing(typed) {
     const pair = this.#pair;
-    if (!pair?.phonePub) return;
+    if (!pair?.phonePub || !pair.confirm) return false;
+    if (String(typed).replace(/\D/g, '') !== pair.confirm) {
+      if ((pair.wrong = (pair.wrong || 0) + 1) >= 3) this.#failPairing('confirm_mismatch');
+      else this.#setPairing({ ...this.pairing, wrong: true });
+      return false;
+    }
     await this.#store.savePeer(this.#deviceId, pair.phonePub);
     this.#pair = null;
     this.pairing = null;
+    return true;
   }
 
   cancelPairing() {

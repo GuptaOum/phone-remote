@@ -667,6 +667,12 @@ function setupSignaling(wss, app) {
           ws.close(4001, 'invalid token');
           return;
         }
+        // A socket belongs to one account for life: its place in that account's
+        // phone and browser sets stays, and "sign out everywhere" finds it by userId.
+        if (ws.authed && payload.uid !== ws.userId) {
+          ws.close(4001, 'one account per connection');
+          return;
+        }
         ws.authed = true;
         ws.userId = payload.uid;
         ws.tokenIat = payload.iat || 0; // seconds — used to reject removed devices

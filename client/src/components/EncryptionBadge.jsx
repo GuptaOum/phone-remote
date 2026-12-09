@@ -17,6 +17,7 @@ const PAIR_FAILED = {
   unsupported: 'The phone is offline, or its app is too old for encryption. Install the latest app from /phone-remote.apk',
   no_answer: 'The phone did not answer. Keep the app open on “Pair a browser” and try again.',
   rejected: 'The phone did not accept: pairing was cancelled there, or the code typed was wrong.',
+  confirm_mismatch: 'The phone’s code was typed wrong three times, so nothing was paired. If it was typed exactly as shown, someone may be intercepting the connection.',
   busy: 'The phone is already pairing with another browser. Start again on the phone.',
   offline: 'This page is not connected. Try again in a moment.',
   no_key: FAILED.no_key,
@@ -122,13 +123,21 @@ export function EncryptionBadge() {
           <>
             <p>Type this code into your phone:</p>
             <div className="e2e-code" aria-live="polite">{pairing.code.slice(0, 3)} {pairing.code.slice(3)}</div>
-            <p>When the phone says it is paired, press Finish. If it refuses a correctly typed code, someone may be intercepting the connection.</p>
-            <div className="actions">
-              <button className="btn" onClick={cancelPairing}>Cancel</button>
-              <button className="btn primary" onClick={confirmPairing} disabled={!pairing.accepted}>
-                {pairing.accepted ? 'Finish' : 'Waiting for the phone…'}
-              </button>
-            </div>
+            <form onSubmit={(e) => {
+              e.preventDefault();
+              const field = e.currentTarget.elements.confirm;
+              confirmPairing(field.value).then((ok) => { if (!ok) field.select(); });
+            }}>
+              <label htmlFor={`${titleId}-confirm`}>Then type the code the phone shows:</label>
+              <input id={`${titleId}-confirm`} name="confirm" className="e2e-code-input" inputMode="numeric"
+                autoComplete="off" maxLength={7} required />
+              {pairing.wrong && <p className="bad" role="alert">That is not the phone’s code. Check the phone and type it again.</p>}
+              <p>If the phone refuses a correctly typed code, or shows no code, someone may be intercepting the connection.</p>
+              <div className="actions">
+                <button type="button" className="btn" onClick={cancelPairing}>Cancel</button>
+                <button type="submit" className="btn primary">Finish</button>
+              </div>
+            </form>
           </>
         ) : pairing?.step === 'waiting' ? (
           <>

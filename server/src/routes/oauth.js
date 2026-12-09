@@ -158,7 +158,7 @@ function setupOAuthRoutes(app) {
       return res.status(400).json({ error: 'invalid_grant', error_description: 'Signed out since this code was issued' });
     }
 
-    const access_token = signToken(user, MCP_TOKEN_TTL);
+    const access_token = signToken(user, MCP_TOKEN_TTL, { aud: 'mcp' });
     res.json({
       access_token,
       token_type: 'bearer',

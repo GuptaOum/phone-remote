@@ -545,7 +545,8 @@ class ConnectionForegroundService : Service() {
             "ring" -> handleRing()
             "flash" -> handleFlash(msg.optInt("count", 3))
             "hi" -> {
-                sealTo(s, JSONObject().put("type", "caps").put("caps", org.json.JSONArray(CAPS)).toString())
+                sealTo(s, JSONObject().put("type", "caps").put("caps", org.json.JSONArray(CAPS))
+                    .put("private", E2e.isPrivate).toString())
                 sendLastLocation()
             }
             "get_location" -> sendLastLocation()
@@ -622,6 +623,9 @@ class ConnectionForegroundService : Service() {
 
     private fun tellServer() {
         send(JSONObject().put("type", "private_mode").put("on", E2e.isPrivate).put("locationSealed", E2e.isPaired).toString())
+        // Paired browsers believe only this sealed copy: the server could fake the plain one.
+        val sealed = JSONObject().put("type", "private_mode").put("on", E2e.isPrivate).toString()
+        E2e.confirmedSessions().forEach { sealTo(it, sealed) }
         sendLastLocation()
     }
 

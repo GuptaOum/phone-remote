@@ -11,7 +11,7 @@ const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/ser
 const { z } = require('zod');
 
 const { db, signaling, auth } = require('../services/mcpDeps');
-const authenticate = (token) => auth.authenticate(token);
+const authenticate = (token) => auth.authenticate(token, { mcp: true });
 const requireHeaderAuth = (req, res, next) => auth.requireHeaderAuth(req, res, next);
 const { isBlockedIp, isBlockedLiteralHost } = require('../services/urlGuard');
 const { acquireSlot, storeDownload, TOTAL_TIMEOUT_MS } = require('../services/transferLimits');

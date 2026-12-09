@@ -112,6 +112,45 @@ test('signing out everywhere ends every token of that account only', async () =>
   assert.strictEqual(await me(again.token), 200);
 });
 
+test('an AI connector token works only on /mcp', async () => {
+  const mine = await account('ai-only@example.com');
+  const redirect_uri = 'https://claude.ai/api/mcp/auth_callback';
+  const { client_id } = await (await post('/oauth/register', { redirect_uris: [redirect_uri] })).json();
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const code_challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  const approved = await (await post('/oauth/authorize', { client_id, redirect_uri, code_challenge }, bearer(mine))).json();
+  const code = new URL(approved.redirect).searchParams.get('code');
+  const { access_token } = await (await post('/oauth/token',
+    { grant_type: 'authorization_code', client_id, redirect_uri, code, code_verifier: verifier })).json();
+
+  const tools = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    { ...bearer(access_token), accept: 'application/json, text/event-stream' });
+  assert.notStrictEqual(tools.status, 401, 'works for the AI tools');
+  assert.strictEqual((await fetch(`${base}/api/me`, { headers: bearer(access_token) })).status, 401);
+  assert.strictEqual((await fetch(`${base}/api/devices`, { headers: bearer(access_token) })).status, 401);
+  assert.strictEqual((await fetch(`${base}/api/files?token=${access_token}`)).status, 401);
+  assert.strictEqual((await post('/api/logout-all', {}, bearer(access_token))).status, 401);
+  assert.strictEqual((await post('/oauth/authorize', { client_id, redirect_uri, code_challenge }, bearer(access_token))).status, 401);
+  assert.strictEqual(await connect(access_token, { role: 'phone', deviceId: 'ai-phone' }).closed, 4001, 'cannot pose as the phone');
+});
+
+test('a socket cannot switch to another account and dodge "sign out everywhere"', async () => {
+  const a = await account('victim@example.com');
+  const b = await account('attacker@example.com');
+  const sock = connect(a, { role: 'browser' });
+  await sleep(500);
+  assert.ok(sock.types().includes('auth_ok'));
+  sock.ws.send(JSON.stringify({ type: 'auth', token: b }));
+  assert.strictEqual(await sock.closed, 4001);
+  // Signing in again as the same account is harmless and still allowed.
+  const same = connect(a, { role: 'browser' });
+  await sleep(500);
+  same.ws.send(JSON.stringify({ type: 'auth', token: a }));
+  await sleep(500);
+  assert.strictEqual(same.ws.readyState, WebSocket.OPEN);
+  same.ws.terminate();
+});
+
 test('failed sign-ins are limited per address, successful ones are not', async () => {
   const email = 'limit@example.com';
   await account(email);

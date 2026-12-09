@@ -117,6 +117,9 @@ export function DeviceProvider({ children }) {
       deliver: (msg, bytes) => {
         if (!active) return;
         if (msg.type === 'location') setLastLocation(msg);
+        // Sealed by the phone, so the server cannot fake it.
+        if (msg.type === 'caps' && 'private' in msg) setPhoneInfo((p) => ({ ...p, privateMode: !!msg.private }));
+        if (msg.type === 'private_mode') setPhoneInfo((p) => ({ ...p, privateMode: !!msg.on }));
         if (msg.type === 'screenshot_result') {
           emit({ type: 'binary_frame', typeByte: 0x03, payload: bytes, blob: new Blob([bytes], { type: 'image/jpeg' }) });
         } else {
@@ -198,7 +201,8 @@ export function DeviceProvider({ children }) {
           logoutRef.current?.();
           return;
         } else if (msg.type === 'phone_connected') {
-          setPhoneInfo({ e2e: !!msg.e2e, privateMode: !!msg.privateMode });
+          // Once paired, Private mode is believed only from the sealed line (see deliver).
+          setPhoneInfo((p) => ({ e2e: !!msg.e2e, privateMode: channel.required ? p.privateMode : !!msg.privateMode }));
           if (msg.screenW && msg.screenH) {
             setScreenSize({ width: msg.screenW, height: msg.screenH });
           }
@@ -213,7 +217,7 @@ export function DeviceProvider({ children }) {
             return;
           }
           setPhoneOnline(true);
-        } else if (msg.type === 'private_mode') {
+        } else if (msg.type === 'private_mode' && !channel.required) {
           setPhoneInfo((p) => ({ ...p, privateMode: !!msg.on }));
         } else if (msg.type === 'phone_disconnected') {
           channel.drop();
@@ -332,9 +336,10 @@ export function DeviceProvider({ children }) {
 
   const startPairing = useCallback(() => channelRef.current?.startPairing(), []);
   const cancelPairing = useCallback(() => channelRef.current?.cancelPairing(), []);
-  const confirmPairing = useCallback(async () => {
-    await channelRef.current?.confirmPairing();
+  const confirmPairing = useCallback(async (typed) => {
+    if (!(await channelRef.current?.confirmPairing(typed))) return false;
     setEpoch((n) => n + 1);
+    return true;
   }, []);
   const unpair = useCallback(async () => {
     await channelRef.current?.unpair();

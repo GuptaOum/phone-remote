@@ -60,7 +60,7 @@ async function paired() {
   const w = await world();
   await w.pair();
   await w.phone.confirm();
-  await w.ch.confirmPairing();
+  assert.ok(await w.ch.confirmPairing(w.phone.confirmCode));
   await w.open();
   return w;
 }
@@ -75,7 +75,9 @@ test('pairing shows the same six digits on both, then everything private is seal
   assert.ok(!w.ch.pairing.accepted, 'not before the phone accepts');
   await w.phone.confirm();
   await until(() => w.ch.pairing.accepted, 'the phone said it accepted');
-  await w.ch.confirmPairing();
+  assert.strictEqual(await w.ch.confirmPairing('000000' === w.phone.confirmCode ? '111111' : '000000'), false, 'a wrong phone code');
+  assert.strictEqual(w.ch.required, false);
+  assert.ok(await w.ch.confirmPairing(w.phone.confirmCode));
   await w.open();
   assert.strictEqual(w.ch.required, true);
   assert.strictEqual(w.ch.transmit({ type: 'control', action: 'tap' }), false, 'nothing may leave before the handshake');
@@ -136,6 +138,25 @@ test('swapping the keys during pairing gives two different codes', async (t) => 
   w.phone.send = (m) => real(m.step === 'pair_key' ? { ...m, id: toBase64(evil.pub) } : m);
   await w.pair();
   assert.notStrictEqual(w.ch.pairing.code, w.phone.code);
+});
+
+test('a server that pairs as the phone cannot finish: it never gets the phone to show the code', async (t) => {
+  const w = await world();
+  t.after(() => w.ch.close());
+  // The server answers for the phone with its own key, then says "paired".
+  const fake = await new SimPhone('dev1', w.phone.send).init();
+  fake.pairing = true;
+  w.phone = fake;
+  await w.pair();
+  await fake.confirm();
+  await until(() => w.ch.pairing.accepted, 'fake pair_done');
+  // The real phone never accepted, so it shows nothing; any guess fails three times.
+  for (const guess of ['123456', '654321', '000000']) {
+    assert.strictEqual(await w.ch.confirmPairing(guess === fake.confirmCode ? '999999' : guess), false);
+  }
+  assert.strictEqual(w.ch.pairing.step, 'error');
+  assert.strictEqual(w.ch.pairing.reason, 'confirm_mismatch');
+  assert.strictEqual(w.ch.required, false, 'the fake key was not saved');
 });
 
 test('messages the server replays, alters or makes up are dropped', async (t) => {

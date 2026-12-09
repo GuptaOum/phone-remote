@@ -163,6 +163,14 @@ public final class E2eCrypto {
         return "000000".substring(n.length()) + n;
     }
 
+    /** The phone shows this once it accepted; the browser checks it against its own. */
+    public static String confirmCode(String deviceId, String pid, byte[] browserPub, byte[] phonePub,
+                                     byte[] browserNonce, byte[] phoneNonce) throws GeneralSecurityException {
+        byte[] h = transcript("pair ok", utf8(deviceId), utf8(pid), browserPub, phonePub, browserNonce, phoneNonce);
+        String n = new BigInteger(1, Arrays.copyOf(h, 8)).mod(BigInteger.valueOf(1000000)).toString();
+        return "000000".substring(n.length()) + n;
+    }
+
     // ── Session ─────────────────────────────────────────────────────────────
 
     /** AES-256-GCM both ways, one key per direction, nonce = message counter. */
