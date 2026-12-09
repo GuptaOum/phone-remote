@@ -6,7 +6,6 @@
  *   node agent/index.mjs login [server]   sign in (once)
  *   node agent/index.mjs pair             pair with your phone (once)
  *   node agent/index.mjs unpair           forget the paired phones
- *   node agent/index.mjs dashboard        the dashboard, served from this computer
  *   node agent/index.mjs                  the MCP server your AI app starts
  */
 import { createRequire } from 'node:module';
@@ -184,24 +183,9 @@ async function serve() {
   process.stdin.on('close', quit);
 }
 
-async function dashboard() {
-  const { existsSync } = await import('node:fs');
-  if (!existsSync(new URL('../client/dist/index.html', import.meta.url))) {
-    throw new Error('The dashboard is not built yet. Run: cd client && npm ci && npm run build');
-  }
-  const { startDashboard } = await import('./dashboard.mjs');
-  const server = String(read().server || process.argv[3] || DEFAULT_SERVER).replace(/\/+$/, '');
-  if (!/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)([:/]|$)/.test(server)) {
-    throw new Error('The server address must start with https://');
-  }
-  await startDashboard({ serverUrl: server, port: Number(process.env.DASHBOARD_PORT) || 8787 });
-  console.error('Open that address in your browser. Pair the phone there once. Press Ctrl+C to stop.');
-  return new Promise(() => {}); // runs until stopped
-}
-
-const run = { login, pair, unpair, dashboard, undefined: serve }[command];
+const run = { login, pair, unpair, undefined: serve }[command];
 if (!run) {
-  console.error('Usage: node agent/index.mjs [login [server] | pair | unpair | dashboard]');
+  console.error('Usage: node agent/index.mjs [login [server] | pair | unpair]');
   process.exit(1);
 }
 run().then(() => {
