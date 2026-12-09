@@ -25,6 +25,31 @@ Ask only once. If you have only the `phone-remote-private` tools, you are
 already encrypted: do not ask. In a scheduled run where nobody can answer,
 follow what the task says, and continue if it says nothing.
 
+## Preflight: check the line before the first task
+
+After the encrypted/unencrypted choice, and before the user's task, run this
+once per conversation. It only reads; it changes nothing on the phone.
+
+1. `list_devices` - a phone must be `online: true`. None online: say so and
+   stop (see references/troubleshooting.md).
+2. `get_device_status` - relay every warning (Accessibility off, phone locked,
+   not English, low battery).
+3. `get_foreground_app` - proves a real round trip to the phone.
+
+Say the result in one line ("Phone online, Accessibility on, unlocked, showing
+Settings") and go on with the task. If a step fails, report the exact error
+text, name the likely cause (not paired, Private mode refusing a plain
+connection, phone locked, helper not running) and stop instead of guessing.
+In the encrypted option, "not paired" or a refusal means the user must run
+`node agent/index.mjs pair` and type the phone's second code.
+
+When the user says "test the connection" or "run the smoke test", also run,
+in order, and report pass or fail for each: `take_screenshot`, `get_ui_tree`,
+`get_location`, `list_files` on the Download folder, `set_clipboard` with the
+text `hello123` then `get_clipboard` (tell the user you overwrote their
+clipboard), `open_settings` then `press_key` Back. Finish with a short table
+of pass/fail and the exact error for each failure.
+
 ## The loop
 
 1. **Pick the device.** `list_devices` once per conversation. Use the device
