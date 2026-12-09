@@ -27,8 +27,10 @@ follow what the task says, and continue if it says nothing.
 
 ## Preflight: check the line before the first task
 
-After the encrypted/unencrypted choice, and before the user's task, run this
-once per conversation. It only reads; it changes nothing on the phone.
+**Every new session**, the first time the user uses Phone Remote, run this
+yourself after the encrypted/unencrypted choice and before their task. Do not
+wait to be asked, and do not skip it because an earlier session passed. Once
+per session is enough. It only reads; it changes nothing on the phone.
 
 1. `list_devices` - a phone must be `online: true`. None online: say so and
    stop (see references/troubleshooting.md).
@@ -47,9 +49,13 @@ Pairing is needed when the encrypted tools say a phone "is on this account but
 not paired with this computer", list no device although the phone is online,
 or refuse with "not paired". It also happens after the phone app is
 reinstalled. Do not retry the tool and do not switch to unencrypted tools to
-get around it. Tell the user why, show these steps as written, and wait:
+get around it. Tell the user why. If you can start a command on their PC in a
+terminal they can see and type into, start `node agent/index.mjs pair` there
+yourself, from the phone-remote folder (if you do not know where it is, ask).
+If you cannot, ask them to run it. Then show these steps and wait:
 
-1. On the PC, in the phone-remote folder, run `node agent/index.mjs pair`
+1. On the PC, in the phone-remote folder, `node agent/index.mjs pair` (already
+   running if you started it)
 2. On the phone, open Phone Remote, tap the lock at the top, then
    **Pair a browser**
 3. On the PC, press Enter
@@ -57,8 +63,8 @@ get around it. Tell the user why, show these steps as written, and wait:
 5. Type the code the phone then shows into the PC
 6. Start a new chat and ask again
 
-The user types both codes themselves. Never run the pairing or type a code for
-them.
+The user does the phone side and types both codes themselves. Never tap on the
+phone for the pairing, read its code, or type a code for them.
 
 When the user says "test the connection" or "run the smoke test", also run,
 in order, and report pass or fail for each: `take_screenshot`, `get_ui_tree`,
