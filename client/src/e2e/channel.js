@@ -17,6 +17,9 @@ const SEALED_SDP = 'e2e1:';
 // With encryption on, only these may travel in the clear. They carry no
 // content: the server counts viewers with them and sets up the video path.
 // (The video's own keys are in the SDP, which is sealed.)
+// A start request also goes to the phone sealed, as `watch`: in Private mode
+// the phone obeys only that copy.
+const WATCH = { stream_start: 'screen', camera_start: 'camera' };
 const PLAIN_OUT = new Set([
   'stream_start', 'stream_stop', 'camera_start', 'camera_stop', 'camera_flip',
   'rtc_ice', 'rtc_trace', 'rtc_ready', 'rtc_failed', 'rtc_recovering',
@@ -172,6 +175,8 @@ export class E2eChannel {
       const m = await session.seal(obj, bytes);
       return this.#raw({ type: 'e2e', sid: session.sid, ...m });
     }).catch((e) => console.error('Encrypting failed:', e));
+    const kind = WATCH[obj.type];
+    if (kind) this.transmit({ type: 'watch', kind, ...(kind === 'camera' && { front: obj.front }) });
     return true;
   }
 

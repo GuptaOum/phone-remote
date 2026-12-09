@@ -113,7 +113,9 @@ object E2e {
         "auth_ok", "auth_error", "device_removed", "pong",
         "stream_stop", "camera_stop", "rtc_close", "rtc_ice", "screen_mode", "camera_mode",
     )
-    // Start a picture that only a paired browser will be able to see.
+    // Start a picture. Not obeyed in Private mode (except a sealed offer): there
+    // a paired browser asks with a sealed "watch", so the server cannot turn the
+    // screen or camera on by itself.
     private val PLAIN_WATCH = setOf("stream_start", "camera_start", "camera_flip", "rtc_offer")
     private val PLAIN_OUT = setOf(
         "stream_started", "stream_stopped", "stream_error",
@@ -125,9 +127,7 @@ object E2e {
     @Synchronized
     fun acceptsPlain(type: String, sealedOffer: Boolean): Boolean {
         if (type in PLAIN_ALWAYS) return true
-        if (isPrivate) {
-            return type in PLAIN_WATCH && (type != "rtc_offer" || sealedOffer) && sessions.values.any { it.confirmed }
-        }
+        if (isPrivate) return type == "rtc_offer" && sealedOffer && sessions.values.any { it.confirmed }
         // While the code is on screen nobody may operate the phone remotely:
         // a dishonest server must not be able to type the code and accept it.
         if (pairingActive()) return type in PLAIN_WATCH

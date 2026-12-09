@@ -193,6 +193,21 @@ test('messages the server replays, alters or makes up are dropped', async (t) =>
   assert.deepStrictEqual(w.got.map((m) => m.lat), [1, 2]);
 });
 
+test('asking for video also asks the phone itself, sealed', async (t) => {
+  const w = await paired();
+  t.after(() => w.ch.close());
+  await w.connect();
+  w.wire.length = 0;
+  w.ch.transmit({ type: 'stream_start' });
+  w.ch.transmit({ type: 'camera_start', front: false });
+  w.ch.transmit({ type: 'camera_stop' });
+  const asked = () => w.phone.opened.filter((m) => m.type === 'watch');
+  await until(() => asked().length === 2 && w.wire.length === 5, 'both asked');
+  assert.deepStrictEqual(asked(), [{ type: 'watch', kind: 'screen' }, { type: 'watch', kind: 'camera', front: false }]);
+  // The plain copy first: the server counts the viewer before the phone answers.
+  assert.deepStrictEqual(w.wire.map((m) => m.type), ['stream_start', 'e2e', 'camera_start', 'e2e', 'camera_stop']);
+});
+
 test('removing the pairing tells the phone, sealed', async (t) => {
   const w = await paired();
   t.after(() => w.ch.close());

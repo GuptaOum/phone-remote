@@ -542,6 +542,8 @@ class ConnectionForegroundService : Service() {
                 s.acked[id]?.let { s.acked[id] = maxOf(it, msg.optInt("index")) }
             }
             "screenshot" -> handleScreenshot(s)
+            // Outside Private mode the server's plain start already did this.
+            "watch" -> if (E2e.isPrivate) handleWatch(msg)
             "ring" -> handleRing()
             "flash" -> handleFlash(msg.optInt("count", 3))
             "hi" -> {
@@ -557,6 +559,21 @@ class ConnectionForegroundService : Service() {
             }
             // While a pairing code is on screen nobody operates the phone remotely.
             else -> if (!E2e.pairingActive()) handleCommand(msg)
+        }
+    }
+
+    /** A paired browser wants to see the screen or the camera. */
+    private fun handleWatch(msg: JSONObject) {
+        if (msg.optString("kind") != "camera") {
+            handleScreenCapture(JSONObject().put("type", "stream_start"))
+            return
+        }
+        val front = msg.optBoolean("front", true)
+        if (CameraForegroundService.instance?.isStreaming == true && front == _cameraFront) {
+            // Another tab joined: restarting would interrupt the others.
+            send(JSONObject().put("type", "camera_streaming").put("front", front).toString())
+        } else {
+            handleCamera(JSONObject().put("type", "camera_start").put("front", front))
         }
     }
 

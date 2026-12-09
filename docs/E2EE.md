@@ -14,7 +14,7 @@ The dashboard does not use a phone until the two are paired; only Ring and Flash
 
 Pairing also ends plain location: the phone sends it only to paired browsers, so the `/mcp` address and browsers that are not paired no longer get it. Removing a browser stops all live video at once. Removing the pairing in the dashboard also removes that browser from the phone, if the two are connected then.
 
-On the `/mcp` address the server runs the AI tools itself, so it reads what they send and receive. The [encrypted helper](../agent/README.md) runs the same tools on your computer instead: it pairs like a browser, and the server only relays. **Private mode** makes the phone refuse everything that is not encrypted, including the `/mcp` address.
+On the `/mcp` address the server runs the AI tools itself, so it reads what they send and receive. The [encrypted helper](../agent/README.md) runs the same tools on your computer instead: it pairs like a browser, and the server only relays. **Private mode** makes the phone refuse everything that is not encrypted, including the `/mcp` address. That covers starting video too: the phone turns its screen share or camera on only when a paired browser asks through the encrypted line, never on the server's word.
 
 ## How it works
 
