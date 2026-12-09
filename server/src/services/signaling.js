@@ -793,6 +793,19 @@ function setupSignaling(wss, app) {
                 return;
               }
 
+              // A device id belongs to one account at a time. While its phone
+              // is connected under another account nobody else may take it
+              // over (that would hide it from its owner); once that phone has
+              // gone, signing in as someone else on the same phone is fine.
+              if (row && row.user_id !== ws.userId) {
+                const owner = accounts.get(row.user_id)?.phonePool.get(ws.deviceId);
+                if (owner && [...owner].some((s) => s.readyState === 1)) {
+                  ws.send(j({ type: 'error', reason: 'device_in_use' }));
+                  ws.close(4009, 'device in use');
+                  return;
+                }
+              }
+
               // Re-resolve the account instead of using the one captured
               // before this await. cleanupAcct drops an account the moment it
               // has no phones and no browsers, which is exactly how it looks

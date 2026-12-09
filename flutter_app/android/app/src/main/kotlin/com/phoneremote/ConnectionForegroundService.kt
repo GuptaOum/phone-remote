@@ -210,7 +210,7 @@ class ConnectionForegroundService : Service() {
         val url    = intent?.getStringExtra("url")    ?: prefs.getString("url", "") ?: ""
         val status = intent?.getStringExtra("status") ?: "Connecting..."
         model    = intent?.getStringExtra("model") ?: prefs.getString("model", "Android") ?: "Android"
-        token    = intent?.getStringExtra("token")?.ifEmpty { null } ?: prefs.getString("token", "") ?: ""
+        token    = intent?.getStringExtra("token")?.ifEmpty { null } ?: Secrets.open(prefs.getString("token", "") ?: "")
         deviceId = intent?.getStringExtra("deviceId")?.ifEmpty { null } ?: prefs.getString("deviceId", "") ?: ""
         authFailed = false
 
@@ -233,7 +233,7 @@ class ConnectionForegroundService : Service() {
         if (url.isNotEmpty()) {
             prefs.edit()
                 .putString("url", url)
-                .putString("token", token)
+                .putString("token", Secrets.seal(token))
                 .putString("deviceId", deviceId)
                 .putInt("screenW", screenW)
                 .putInt("screenH", screenH)

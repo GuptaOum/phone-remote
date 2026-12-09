@@ -151,13 +151,39 @@ test('a socket cannot switch to another account and dodge "sign out everywhere"'
   same.ws.terminate();
 });
 
+test('a device live under one account cannot be taken over by another', async () => {
+  const owner = await account('device-owner@example.com');
+  const other = await account('device-taker@example.com');
+  const real = connect(owner, { role: 'phone', deviceId: 'shared-device-id', agent: 'service' });
+  await sleep(600);
+  assert.ok(real.types().includes('auth_ok'));
+
+  const taker = connect(other, { role: 'phone', deviceId: 'shared-device-id', agent: 'service' });
+  assert.strictEqual(await taker.closed, 4009, 'refused while the real phone is connected');
+  const list = (token) => fetch(`${base}/api/devices`, { headers: bearer(token) }).then((r) => r.json());
+  assert.strictEqual((await list(other)).devices.length, 0, 'it did not move to the other account');
+  assert.strictEqual((await list(owner)).devices[0]?.online, true);
+
+  // Once the real phone is gone, signing in as someone else on that phone works.
+  real.ws.terminate();
+  await sleep(500);
+  const next = connect(other, { role: 'phone', deviceId: 'shared-device-id', agent: 'service' });
+  await sleep(700);
+  assert.strictEqual(next.ws.readyState, WebSocket.OPEN);
+  next.ws.terminate();
+});
+
 test('failed sign-ins are limited per address, successful ones are not', async () => {
   const email = 'limit@example.com';
   await account(email);
   const login = (pass, ip) => post('/api/login', { email, password: pass }, from(ip));
 
   for (let i = 0; i < 12; i++) assert.strictEqual((await login(password, '203.0.113.5')).status, 200);
-  for (let i = 0; i < 10; i++) assert.strictEqual((await login('wrong-password', '203.0.113.5')).status, 401);
+  // Different accounts each time, so only the per-address count rises.
+  for (let i = 0; i < 10; i++) {
+    const wrong = await post('/api/login', { email: `nobody${i}@example.com`, password: 'wrong-password' }, from('203.0.113.5'));
+    assert.strictEqual(wrong.status, 401);
+  }
   const blocked = await login(password, '203.0.113.5');
   assert.strictEqual(blocked.status, 429);
   assert.match((await blocked.json()).error, /Too many/);
@@ -165,6 +191,20 @@ test('failed sign-ins are limited per address, successful ones are not', async (
   // A forged header cannot move an attacker to a fresh count: only the entry
   // nginx appends (the last one) is believed.
   assert.strictEqual((await login(password, '198.51.100.1, 203.0.113.5')).status, 429);
+});
+
+test('one account locks after repeated failures, whatever the address', async () => {
+  const email = 'lockme@example.com';
+  await account(email);
+  const login = (pass, ip) => post('/api/login', { email, password: pass }, from(ip));
+  // Eight wrong tries from eight different addresses.
+  for (let i = 0; i < 8; i++) assert.strictEqual((await login('wrong-password', `198.51.100.${10 + i}`)).status, 401);
+  // Now even the right password is refused, from a fresh address.
+  const locked = await login(password, '198.51.100.99');
+  assert.strictEqual(locked.status, 429);
+  assert.match((await locked.json()).error, /this account/);
+  // Other accounts are untouched.
+  assert.strictEqual((await post('/api/login', { email: 'me@example.com', password }, from('198.51.100.98'))).status, 200);
 });
 
 test('sign-ups and client registrations are limited per address', async () => {

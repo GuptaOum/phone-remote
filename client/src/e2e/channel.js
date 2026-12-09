@@ -294,10 +294,18 @@ export class E2eChannel {
     this.#setPairing(null);
   }
 
-  /** Forget the phone. If the line is up, tell it to forget this browser too. */
-  async unpair() {
+  /**
+   * Forget the phone, and tell it to forget this browser. With the line down
+   * the phone could not be told and would keep trusting this browser, so that
+   * returns false and nothing changes, unless `force` is set or the phone
+   * already refuses this browser (then there is nothing to tell).
+   */
+  async unpair({ force = false } = {}) {
+    const refused = this.status === 'failed' && (this.reason === 'unknown_browser' || this.reason === 'lost_key');
     if (this.transmit({ type: 'unpair' })) await this.#tx;
+    else if (!force && !refused) return false;
     await this.#store.forgetPeer(this.#deviceId);
+    return true;
   }
 }
 

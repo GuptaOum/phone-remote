@@ -159,6 +159,22 @@ test('a server that pairs as the phone cannot finish: it never gets the phone to
   assert.strictEqual(w.ch.required, false, 'the fake key was not saved');
 });
 
+test('unpairing while the phone cannot be told is refused unless forced', async (t) => {
+  const w = await paired();
+  t.after(() => w.ch.close());
+  // The line is not up (no connect), so the phone cannot be told to forget us.
+  assert.strictEqual(await w.ch.unpair(), false);
+  assert.strictEqual(w.ch.required, true, 'still paired');
+  assert.ok(await w.ch.unpair({ force: true }));
+});
+
+test('unpairing with the line up tells the phone and forgets it here', async (t) => {
+  const w = await paired();
+  t.after(() => w.ch.close());
+  await w.connect();
+  assert.ok(await w.ch.unpair());
+});
+
 test('messages the server replays, alters or makes up are dropped', async (t) => {
   const w = await paired();
   t.after(() => w.ch.close());

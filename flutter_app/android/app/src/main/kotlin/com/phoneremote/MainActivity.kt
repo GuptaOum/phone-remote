@@ -217,6 +217,15 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                     return@setMethodCallHandler
                 }
+                // Encrypt or decrypt a short secret (the sign-in token) for the Dart side.
+                "sealSecret" -> {
+                    result.success(Secrets.seal(call.argument<String>("value") ?: ""))
+                    return@setMethodCallHandler
+                }
+                "openSecret" -> {
+                    result.success(Secrets.open(call.argument<String>("value") ?: ""))
+                    return@setMethodCallHandler
+                }
                 "e2eSetPrivate" -> {
                     val done = E2e.setPrivate(call.argument<Boolean>("on") == true)
                     if (done) ConnectionForegroundService.instance?.onPrivateModeChanged()

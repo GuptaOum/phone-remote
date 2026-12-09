@@ -4,7 +4,7 @@ const db = require('../services/db');
 const { signToken, requireAuth, requireHeaderAuth } = require('../middleware/auth');
 const { revokeDevice, signOutUser } = require('../services/signaling');
 const { forgetUserLinks } = require('./mcp');
-const { loginLimit, registerLimit } = require('../middleware/rateLimit');
+const { loginLimit, registerLimit, accountLocked, accountFailed, accountOk } = require('../middleware/rateLimit');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -40,10 +40,15 @@ function setupAuthRoutes(app, presence) {
   r.post('/login', loginLimit, async (req, res) => {
     try {
       const { email, password } = req.body || {};
+      if (accountLocked(email)) {
+        return res.status(429).json({ error: 'Too many failed attempts on this account. Try again in 15 minutes.' });
+      }
       const user = email && (await db.getUserByEmail(email));
       if (!user || !(await bcrypt.compare(password || '', user.password_hash))) {
+        accountFailed(email);
         return res.status(401).json({ error: 'Invalid email or password' });
       }
+      accountOk(email);
       res.json({ token: signToken(user), email: user.email });
     } catch (e) {
       console.error('login failed:', e.message);

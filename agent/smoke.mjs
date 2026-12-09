@@ -203,6 +203,61 @@ await sim.confirm();
 await pairing.answer("phone's code here", sim.confirmCode);
 assert.equal(await pairing.exit, 0, pairing.err);
 
+// ── The dashboard served from this computer ────────────────────────────────
+{
+  const http = require('node:http');
+  const port = 38000 + Math.floor(Math.random() * 1000);
+  const dash = spawn('node', [join(root, 'agent', 'index.mjs'), 'dashboard'], {
+    env: { ...process.env, PHONE_REMOTE_HOME: home, DASHBOARD_PORT: String(port) },
+  });
+  children.push(dash);
+  dash.err = '';
+  dash.stderr.on('data', (d) => { dash.err += d; });
+  await until(`the dashboard (it said: ${dash.err})`, () => dash.err.includes('Dashboard:'));
+  const local = `http://127.0.0.1:${port}`;
+
+  const page = await fetch(local);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /id="root"/, 'the page comes from the local disk');
+  assert.match(page.headers.get('content-security-policy'), /script-src 'self' https:\/\/unpkg.com/);
+  assert.equal((await fetch(`${local}/files`)).status, 200, 'app pages get index.html');
+  assert.equal((await fetch(`${local}/nothing.js`)).status, 404);
+  assert.equal((await fetch(`${local}/..%2f..%2fserver%2fpackage.json`)).status === 200
+    && (await (await fetch(`${local}/..%2f..%2fserver%2fpackage.json`)).text()).includes('"name"'), false, 'no files outside the dashboard');
+
+  // The API goes through to the server; nothing else does.
+  assert.equal((await fetch(`${local}/api/me`)).status, 401);
+  const me = await fetch(`${local}/api/me`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(me.status, 200);
+  assert.match(me.headers.get('content-security-policy'), /default-src 'none'; sandbox/, 'what the server sends can never run as a page');
+  assert.equal((await fetch(`${local}/mcp`, { method: 'POST', body: '{}' })).status, 405);
+
+  // Another website cannot use it: wrong host name, wrong origin.
+  const wrongHost = await new Promise((resolve) => {
+    http.get({ host: '127.0.0.1', port, path: '/', headers: { host: 'evil.example' } }, (r) => { r.resume(); resolve(r.statusCode); });
+  });
+  assert.equal(wrongHost, 421);
+  const refused = await new Promise((resolve) => {
+    const w = new WebSocket(`ws://127.0.0.1:${port}/ws`, { origin: 'http://evil.example' });
+    w.on('open', () => resolve('open'));
+    w.on('error', () => resolve('refused'));
+    w.on('unexpected-response', () => resolve('refused'));
+  });
+  assert.equal(refused, 'refused');
+
+  // The WebSocket is piped through: sign in over it.
+  const answer = await new Promise((resolve, reject) => {
+    const w = new WebSocket(`ws://127.0.0.1:${port}/ws`, { origin: local });
+    w.on('open', () => w.send(JSON.stringify({ type: 'auth', token })));
+    w.on('message', (d) => { resolve(JSON.parse(d).type); w.close(); });
+    w.on('error', reject);
+    setTimeout(() => reject(new Error('no answer over the dashboard WebSocket')), 5000);
+  });
+  assert.equal(answer, 'auth_ok');
+  dash.kill();
+  console.error('ok  Dashboard served from this computer: page, API and WebSocket piped, nothing else');
+}
+
 // ── Two AI clients ──────────────────────────────────────────────────────────
 let rpcId = 0;
 const rpc = (method, params) => ({ jsonrpc: '2.0', id: ++rpcId, method, params });

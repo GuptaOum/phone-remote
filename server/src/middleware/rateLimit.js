@@ -29,4 +29,34 @@ const registerLimit = limit(60 * MINUTE, 10,
 const oauthRegisterLimit = limit(60 * MINUTE, 60,
   { error: 'too_many_requests', error_description: 'Too many client registrations. Try again later.' });
 
-module.exports = { loginLimit, registerLimit, oauthRegisterLimit };
+/**
+ * Failed sign-ins per ACCOUNT (the per-address limit alone lets someone with
+ * many addresses guess one password forever). After MAX_FAILS wrong tries the
+ * account refuses all sign-ins for LOCK_MS, even a right password, so a guess
+ * cannot be told apart. Kept in memory; a restart clears it.
+ */
+const MAX_FAILS = 8;
+const LOCK_MS = 15 * MINUTE;
+const failed = new Map(); // email -> { n, since }
+const key = (email) => String(email || '').trim().toLowerCase();
+
+function accountLocked(email) {
+  const f = failed.get(key(email));
+  if (!f) return false;
+  if (Date.now() - f.since > LOCK_MS) { failed.delete(key(email)); return false; }
+  return f.n >= MAX_FAILS;
+}
+function accountFailed(email) {
+  const k = key(email);
+  const f = failed.get(k);
+  if (!f || Date.now() - f.since > LOCK_MS) {
+    if (failed.size > 10000) failed.clear(); // bounded memory
+    failed.set(k, { n: 1, since: Date.now() });
+  } else f.n++;
+}
+const accountOk = (email) => failed.delete(key(email));
+const resetAccountLimits = () => failed.clear();
+
+module.exports = {
+  loginLimit, registerLimit, oauthRegisterLimit, accountLocked, accountFailed, accountOk, resetAccountLimits,
+};

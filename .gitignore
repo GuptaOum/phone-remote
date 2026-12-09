@@ -50,3 +50,6 @@ week7_submission/
 # Plugin zips are published on the GitHub release, not stored in git
 phone-remote-plugin.zip
 phone-remote-skill.zip
+
+# Backups of signing keys (never commit)
+.secrets/

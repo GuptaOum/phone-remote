@@ -92,9 +92,13 @@ export function EncryptionBadge() {
     : phoneInfo.privateMode ? { cls: 'wait', Icon: Lock, label: 'Pair to use' }
     : { cls: 'off', Icon: LockOpen, label: 'Not paired' };
 
-  const removePairing = () => {
-    const stays = status === 'on' ? '' : ' The phone cannot be told right now, so remove this browser in the app too.';
-    if (window.confirm(`Remove this pairing? You cannot use the phone from this browser until you pair again.${stays}`)) unpair();
+  const removePairing = async () => {
+    if (!window.confirm('Remove this pairing? You cannot use the phone from this browser until you pair again.')) return;
+    if (await unpair()) return;
+    // The phone could not be told, so it would keep trusting this browser.
+    if (window.confirm('The phone is not connected, so it cannot be told to forget this browser. Remove it from this browser only? The phone keeps trusting this browser until you also remove it in the app.')) {
+      unpair({ force: true });
+    }
   };
 
   return (

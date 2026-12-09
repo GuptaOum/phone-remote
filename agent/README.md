@@ -65,13 +65,27 @@ claude mcp add phone-remote-private -- node /full/path/phone-remote/agent/index.
 
 Remove or switch off the server-address connector in the same app. Otherwise the agent may use that one, which is not encrypted.
 
+## The dashboard from your own computer (optional)
+
+The website's code normally comes from the server. If that server were ever taken over, it could swap in a page that misuses your paired browser. To close that gap, run the dashboard from this computer instead:
+
+```
+cd client
+npm ci
+npm run build
+cd ..
+node agent/index.mjs dashboard
+```
+
+Open the address it prints (`http://127.0.0.1:8787`). The page's code is the one you built from this repo; the server only passes the JSON API and the WebSocket through, and everything on the line to the phone stays sealed. Sign in and **pair again there**: keys are kept per address, so the browser you paired on the website does not carry over. Rebuild (`npm run build`) after you update the repo. The AI-agents test page of the dashboard does not work in this mode.
+
 ## Remove it
 
 ```
 node agent/index.mjs unpair
 ```
 
-Then remove this computer in the phone app too. The token and keys are in `~/.phone-remote/agent.json`; delete that file to sign out. Anyone who can read it can use your phone, so keep it to yourself.
+Then remove this computer in the phone app too. The token and keys are in `~/.phone-remote/agent.json`; delete that file to sign out. Anyone who can read it can use your phone. On Windows the helper restricts that folder to your user (it runs `icacls`), so a folder on another drive is not left open to other accounts.
 
 ## Test
 

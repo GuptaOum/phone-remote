@@ -3,6 +3,7 @@
  * the sign-in token, this computer's key and the phones it is paired with.
  */
 import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { keyId, toBase64, fromBase64 } from '../client/src/e2e/crypto.js';
@@ -20,9 +21,28 @@ export function read() {
   }
 }
 
+/**
+ * Unix modes are ignored on Windows, where a folder on another drive often lets
+ * every local user read it. Windows gets an explicit rule: this user only, and
+ * no rights inherited from the parent folder.
+ */
+function lockDown(path, isDir) {
+  if (process.platform !== 'win32') return;
+  const user = process.env.USERNAME;
+  if (!user) throw new Error('Cannot protect the helper key file: USERNAME is not set');
+  const grant = isDir ? `${user}:(OI)(CI)F` : `${user}:F`;
+  try {
+    execFileSync('icacls', [path, '/inheritance:r', '/grant:r', grant], { stdio: 'ignore', windowsHide: true });
+  } catch (e) {
+    throw new Error(`Cannot protect ${path} (icacls failed): ${e.message}`);
+  }
+}
+
 export function write(changes) {
   mkdirSync(DIR, { recursive: true, mode: 0o700 });
+  lockDown(DIR, true);
   writeFileSync(`${FILE}.new`, JSON.stringify({ ...read(), ...changes }, null, 2), { mode: 0o600 });
+  lockDown(`${FILE}.new`, false); // before it replaces the real file: the secrets are never readable by others
   renameSync(`${FILE}.new`, FILE);
 }
 

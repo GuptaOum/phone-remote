@@ -341,9 +341,10 @@ export function DeviceProvider({ children }) {
     setEpoch((n) => n + 1);
     return true;
   }, []);
-  const unpair = useCallback(async () => {
-    await channelRef.current?.unpair();
-    setEpoch((n) => n + 1);
+  const unpair = useCallback(async (options) => {
+    const done = await channelRef.current?.unpair(options);
+    if (done) setEpoch((n) => n + 1);
+    return !!done;
   }, []);
 
   // The phone is there, but refuses this browser's encrypted line.
