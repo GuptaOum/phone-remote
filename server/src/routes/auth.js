@@ -26,7 +26,7 @@ function setupAuthRoutes(app, presence) {
     try {
       const { email, password } = req.body || {};
       if (!email || !EMAIL_RE.test(email)) return res.status(400).json({ error: 'Valid email required' });
-      if (!password || password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
+      if (!password || password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
       if (await db.getUserByEmail(email)) return res.status(409).json({ error: 'An account with this email already exists' });
       const hash = await bcrypt.hash(password, 10);
       const user = await db.createUser(email, hash);

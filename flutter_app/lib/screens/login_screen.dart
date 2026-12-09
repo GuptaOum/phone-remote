@@ -53,16 +53,18 @@ class _LoginScreenState extends State<LoginScreen> {
     final email = _email.text.trim();
     final password = _password.text;
 
-    if (!server.startsWith('http')) {
-      setState(() => _err = 'Server URL must start with http:// or https://');
+    // Plain http would send the password and the phone's sign-in in the clear.
+    final local = RegExp(r'^http://(localhost|127\.0\.0\.1|10\.0\.2\.2)(:\d+)?$').hasMatch(server);
+    if (!server.startsWith('https://') && !local) {
+      setState(() => _err = 'Server URL must start with https://');
       return;
     }
     if (email.isEmpty || !email.contains('@')) {
       setState(() => _err = 'Enter a valid email');
       return;
     }
-    if (password.length < 6) {
-      setState(() => _err = 'Password must be at least 6 characters');
+    if (password.isEmpty || (_registerMode && password.length < 8)) {
+      setState(() => _err = 'Password must be at least 8 characters');
       return;
     }
 
@@ -146,7 +148,7 @@ class _LoginScreenState extends State<LoginScreen> {
               TextField(
                 controller: _password,
                 obscureText: true,
-                decoration: _dec('Password', 'min. 6 characters'),
+                decoration: _dec('Password', 'min. 8 characters'),
                 onSubmitted: (_) => _submit(),
               ),
 

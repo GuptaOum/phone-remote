@@ -413,10 +413,12 @@ const SERVER_INSTRUCTIONS = [
 // Tool annotations (MCP spec): let clients auto-approve read-only tools and
 // ask before destructive ones. Unlisted tools act on the phone (not read-only)
 // but are not destructive.
+// Clients may run these without asking. Tools that read private data
+// (location, notifications, contacts, clipboard, files) are left out, so text
+// on a web page or the phone cannot get an agent to read them unseen.
 const READ_ONLY_TOOLS = new Set([
-  'list_devices', 'get_location', 'get_device_status', 'get_foreground_app', 'get_ui_tree', 'wait_for',
-  'list_apps', 'find_unused_apps', 'read_notifications', 'take_screenshot', 'wait', 'list_files', 'get_file',
-  'get_clipboard', 'find_contact',
+  'list_devices', 'get_device_status', 'get_foreground_app', 'get_ui_tree', 'wait_for',
+  'list_apps', 'find_unused_apps', 'take_screenshot', 'wait', 'list_files',
 ]);
 const DESTRUCTIVE_TOOLS = new Set(['uninstall_app', 'clear_app_storage', 'delete_file']);
 // Reach outside this server and the phone (arbitrary URLs).

@@ -30,6 +30,18 @@ async function main() {
 
   app.set('trust proxy', 1); // nginx terminates TLS — needed so req.protocol reports https
   app.use(cors());
+  // No page of ours may be shown inside another site (clickjacking on the
+  // OAuth approval page would hand out a token), and HTTPS only.
+  app.use((req, res, next) => {
+    res.set({
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': "frame-ancestors 'none'",
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Strict-Transport-Security': 'max-age=31536000',
+    });
+    next();
+  });
   // Small bodies only. /mcp is skipped: it parses its own larger body (base64
   // files) after checking the caller's token.
   const smallJson = express.json({ limit: '100kb' });

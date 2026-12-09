@@ -27,8 +27,15 @@ export function LoginPage() {
       // Return to where the user was sent from (e.g. the OAuth approval page
       // when connecting an AI client). Same-origin paths only — no open redirect.
       const next = new URLSearchParams(window.location.search).get('next') || '';
-      if (next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')) {
-        window.location.assign(next);
+      // Parsed, not string-checked: browsers drop tabs and newlines, so
+      // "/\t/evil.com" would otherwise become "//evil.com".
+      let target = null;
+      try {
+        const u = new URL(next, window.location.origin);
+        if (next.startsWith('/') && u.origin === window.location.origin) target = u.pathname + u.search + u.hash;
+      } catch { /* not a URL */ }
+      if (target) {
+        window.location.assign(target);
       } else {
         navigate('/dashboard');
       }
@@ -58,7 +65,7 @@ export function LoginPage() {
               type="password"
               autoComplete={isRegister ? 'new-password' : 'current-password'}
               required
-              minLength={6}
+              minLength={isRegister ? 8 : undefined}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />

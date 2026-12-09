@@ -3,6 +3,8 @@ const db = require('../services/db');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me-in-production';
 if (JWT_SECRET === 'dev-secret-change-me-in-production') {
+  // Anyone could sign tokens with a key that is in the source code.
+  if (process.env.NODE_ENV === 'production') throw new Error('JWT_SECRET must be set in production');
   console.warn('⚠️  JWT_SECRET not set — using insecure dev default. Set it in .env for production!');
 }
 
