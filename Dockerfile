@@ -34,7 +34,11 @@ COPY server/ ./server/
 COPY --from=frontend-builder /build/client/dist ./client/dist
 
 # Ensure data and filestore directories exist
-RUN mkdir -p /app/server/data /app/filestore
+RUN mkdir -p /app/server/data /app/filestore && chown node:node /app/server/data /app/filestore
+
+# Not root: a bug in the server or a library would get only this user's rights.
+# uid 1000 owns the mounted folders on the host too.
+USER node
 
 WORKDIR /app/server
 EXPOSE 3000

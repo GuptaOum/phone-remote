@@ -2136,7 +2136,26 @@ document.getElementById('go').onclick = async () => {
     next();
   };
 
-  app.post('/mcp', requireMcpToken, express.json({ limit: '25mb' }), async (req, res) => {
+  // A body over 1 MB (send_file) is read only with a transfer slot, so one
+  // account sending many at once cannot run the shared server out of memory.
+  const BIG_BODY = 1024 * 1024;
+  const limitBigBody = (req, res, next) => {
+    const length = Number(req.headers['content-length']);
+    if (!(length > BIG_BODY) && !req.headers['transfer-encoding']) return next();
+    const release = acquireSlot(req.mcpPayload.uid);
+    if (!release) return res.status(429).json({ error: 'Too many large requests at once. Wait for the others to finish.' });
+    res.once('close', release);
+    res.once('mcp_body_read', release);
+    next();
+  };
+  // Parsed, the body is held by the tool, which takes its own slot.
+  const parseBody = express.json({ limit: '25mb' });
+  const parseThenRelease = (req, res, next) => parseBody(req, res, (err) => {
+    res.emit('mcp_body_read');
+    next(err);
+  });
+
+  app.post('/mcp', requireMcpToken, limitBigBody, parseThenRelease, async (req, res) => {
     const payload = req.mcpPayload;
     const baseUrl = req.mcpBaseUrl;
 
