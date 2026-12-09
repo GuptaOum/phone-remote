@@ -146,7 +146,13 @@ async function serve() {
     db: {
       // Only the phones this computer is paired with.
       listDevices: async () => {
-        listed = (await api(config, '/api/devices')).devices.filter((d) => store.marked(d.id));
+        const all = (await api(config, '/api/devices')).devices;
+        listed = all.filter((d) => store.marked(d.id));
+        // An empty list would look like "no phone": say what is really wrong.
+        if (!listed.length && all.length) {
+          throw new Error(`${all.map((d) => d.name || d.model).join(', ')} is on this account but not paired with this computer`
+            + ' (a reinstalled app counts as a new phone). Run: node agent/index.mjs pair');
+        }
         await connect(listed);
         return listed;
       },
@@ -165,7 +171,7 @@ async function serve() {
   });
 
   if (!store.paired().length) console.error('No phone is paired yet. Run: node agent/index.mjs pair');
-  await deps.db.listDevices().catch((e) => console.error(`Cannot reach the server: ${e.message}`));
+  await deps.db.listDevices().catch((e) => console.error(`Cannot list the phones: ${e.message}`));
 
   const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
   const transport = new StdioServerTransport();

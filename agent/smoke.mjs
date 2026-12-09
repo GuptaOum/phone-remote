@@ -7,7 +7,7 @@
  */
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import net from 'node:net';
@@ -341,6 +341,14 @@ try {
   assert.match(text(await link('get_ui_tree', d)), /Private mode/);
   assert.match(text(await encrypted('get_ui_tree', d)), /Row number 5/);
   console.log('\nok  Private mode: the link is refused, the helper still works');
+
+  // A reinstalled app has a new id: the helper must say so, not list nothing.
+  const kept = JSON.parse(readFileSync(join(home, 'agent.json'), 'utf8'));
+  writeFileSync(join(home, 'agent.json'), JSON.stringify({ ...kept, peers: {} }));
+  const unpaired = await encrypted('list_devices', {});
+  assert.ok(unpaired.isError);
+  assert.match(text(unpaired), /not paired with this computer.*agent\/index\.mjs pair/);
+  console.log('ok  helper: an unpaired phone is named, with what to run');
 } catch (e) {
   console.error('\nFAILED:', e.message);
   console.error('--- helper ---\n', mcp.err.slice(-2000), '\n--- server ---\n', serverLog.slice(-1500));
