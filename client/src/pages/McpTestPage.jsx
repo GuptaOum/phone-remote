@@ -124,6 +124,9 @@ export default function McpTestPage() {
   const failCount = results.filter((r) => r.status === 'fail').length;
   const executedCount = passCount + failCount;
   const mcpUrl = `${window.location.origin}/mcp`;
+  // The test goes through /mcp, which a phone in Private mode refuses: running
+  // it would only show a column of failures for protection that is working.
+  const blocked = !!phoneInfo.privateMode;
   const limits = phoneInfo.privateMode ? 'Private mode is on, so agents using this address cannot reach this phone. The encrypted helper still works.'
     : e2e.required ? 'This phone is paired, so agents using this address cannot see its location.' : '';
 
@@ -153,31 +156,34 @@ export default function McpTestPage() {
       <section className="section">
         <div className="section-head">
           <h2>Connection test</h2>
-          <button className="btn primary" onClick={handleRunAll} disabled={isRunning || !selectedDeviceId}>
+          <button className="btn primary" onClick={handleRunAll} disabled={isRunning || !selectedDeviceId || blocked}>
             {isRunning ? <Loader2 size={15} className="spin" /> : <Play size={14} fill="currentColor" />}
             {isRunning ? 'Running…' : 'Run test'}
           </button>
         </div>
         <p className="muted" style={{ marginBottom: 14 }} role="status">
           {!selectedDeviceId ? 'Choose a phone on the overview page first.'
+            : blocked ? 'Not needed here: this test uses the address above, and your phone is refusing it as it should. Pairing this browser does not change that.'
             : executedCount > 0 ? `${executedCount} of ${TESTS.length} run: ${passCount} passed, ${failCount} failed.`
             : 'Tries the tools an agent would use. It only reads, and presses Home once.'}
         </p>
-        <ul className="rows">
-          {results.map((res) => (
-            <li key={res.name} className={res.status}>
-              {res.status === 'running' ? <Loader2 size={16} className="spin" />
-                : res.status === 'pass' ? <Check size={16} aria-label="Passed" />
-                : res.status === 'fail' ? <X size={16} aria-label="Failed" />
-                : <Minus size={16} className="muted" />}
-              <div className="v">
-                <code>{res.name}</code>
-                {res.detail && <pre>{res.detail}</pre>}
-              </div>
-              {res.ms !== null && <span className="muted">{res.ms} ms</span>}
-            </li>
-          ))}
-        </ul>
+        {!blocked && (
+          <ul className="rows">
+            {results.map((res) => (
+              <li key={res.name} className={res.status}>
+                {res.status === 'running' ? <Loader2 size={16} className="spin" />
+                  : res.status === 'pass' ? <Check size={16} aria-label="Passed" />
+                  : res.status === 'fail' ? <X size={16} aria-label="Failed" />
+                  : <Minus size={16} className="muted" />}
+                <div className="v">
+                  <code>{res.name}</code>
+                  {res.detail && <pre>{res.detail}</pre>}
+                </div>
+                {res.ms !== null && <span className="muted">{res.ms} ms</span>}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </div>
   );
