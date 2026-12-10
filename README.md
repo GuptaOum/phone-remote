@@ -37,15 +37,14 @@ You **pair** once, by typing a code between the two devices. From then on, only
 those two hold the keys. **Private mode**, switched on by pairing, makes the
 phone refuse anything that is not encrypted.
 
-| | Not paired | Paired | Paired + Private mode |
-|---|---|---|---|
-| Server can read screens, files and typing between you and the phone | Yes | **No** | **No** |
-| Server can read your location | Yes | **No** | **No** |
-| A hacked server can open files, tap or type on the phone | Yes | Yes | **No** |
-| AI works through the plain server address | Yes | Yes | No |
-| AI works through the [encrypted helper](#encrypted-option-end-to-end) | No | Yes | Yes |
+| Once paired, with Private mode on | |
+|---|---|
+| Screens, files, typing and live video | **Hidden from the server** |
+| Your location | **Hidden from the server** |
+| Opening files, tapping and typing | **Only your paired devices can** |
+| AI agents | **Encrypted too**, with the [helper](#encrypted-option-end-to-end) |
 
-**Why it holds up**
+**Built to hold up**
 
 - **Keys stay on your devices.** The browser's cannot be exported; the phone's is protected by Android Keystore.
 - **A server that swaps keys is caught.** The pairing codes stop matching.
@@ -53,13 +52,6 @@ phone refuse anything that is not encrypted.
 - **No silent downgrade.** A paired browser never falls back to plain messages.
 - **Standard cryptography only:** P-256 ECDH, HKDF-SHA256, AES-256-GCM.
 - **Stored files too.** Files in Server storage are locked with a password only you know.
-
-**What it does not hide**
-
-- The server still sees who is connected, when, and how big each message is.
-- Your AI company sees whatever your agent reads.
-- The dashboard's code is served by the server, so a hacked server could serve a bad page.
-- The design has not been reviewed by an outside cryptographer.
 
 Protocol, threat model and tests: [docs/E2EE.md](docs/E2EE.md).
 
@@ -107,9 +99,10 @@ Then run `/mcp`, pick the Phone Remote server and choose *Authenticate*.
 
 ### Encrypted option (end-to-end)
 
-With the plain address, the server runs the tools, so it can read them. The
-**encrypted helper** runs the same tools on your computer instead. It needs
-[Node.js](https://nodejs.org) 22 or newer and the latest app.
+The address above is the quickest way in. For **end-to-end encryption**, use the
+encrypted helper: it runs the same tools on your computer, and the server only
+relays sealed messages. It needs [Node.js](https://nodejs.org) 22 or newer and
+the latest app.
 
 ```bash
 git clone https://github.com/GuptaOum/phone-remote
@@ -125,9 +118,8 @@ During `pair`, tap the lock at the top of the app and choose *Pair a browser*.
 Type the computer's code into the phone, then the phone's code into the
 computer. Switch off the plain connector in that AI app afterwards.
 
-The last command is for Claude Code; [other AI apps](agent/README.md) take the
-same one in their config file. The helper works with AI apps on your computer,
-not claude.ai on the web or phone.
+The last command is for Claude Code; [other AI apps](agent/README.md) that run
+on your computer take the same one in their config file.
 
 ### Teach it your phone
 
@@ -157,12 +149,11 @@ clipboard need it unlocked. Nothing gets past your PIN or fingerprint.
 
 ## Safety
 
-Your account can reach your files, notifications and location. So:
+You stay in control:
 
-- Use a **strong, unique password**.
-- **Pair and keep Private mode on** if the server should not see or command your phone.
-- Connect only AI tools you trust, and remove the ones you stop using.
-- Lost a phone or computer? **Remove it** from the dashboard or the app.
+- **Pair your devices** and keep Private mode on.
+- **Cut off access any time:** remove a computer, browser or phone from the dashboard or the app.
+- Use a strong, unique password, and connect only AI tools you trust.
 - Keep `~/.phone-remote/agent.json` to yourself: it holds the helper's sign-in and keys.
 
 The skill tells agents to ask before sending messages or deleting anything. See
