@@ -133,7 +133,7 @@ async function serve() {
       });
       phones.set(d.id, phone);
       const ready = new Promise((resolve) => {
-        phone.listen((m) => { if (m.type === '_ready') resolve(); });
+        phone.listen((m) => { if (m.type === '_ready' || (m.type === '_failed' && phone.refused)) resolve(); });
         setTimeout(resolve, d.online ? 10000 : 0);
       });
       await phone.start();
@@ -147,13 +147,14 @@ async function serve() {
       // Only the phones this computer is paired with.
       listDevices: async () => {
         const all = (await api(config, '/api/devices')).devices;
-        listed = all.filter((d) => store.marked(d.id));
+        const marked = all.filter((d) => store.marked(d.id));
+        await connect(marked);
+        listed = marked.filter((d) => !phones.get(d.id)?.refused);
         // An empty list would look like "no phone": say what is really wrong.
         if (!listed.length && all.length) {
           throw new Error(`${all.map((d) => d.name || d.model).join(', ')} is on this account but not paired with this computer`
-            + ' (a reinstalled app counts as a new phone). Run: node agent/index.mjs pair');
+            + ' (removed in the app, or the app was reinstalled). Run: node agent/index.mjs pair');
         }
-        await connect(listed);
         return listed;
       },
     },

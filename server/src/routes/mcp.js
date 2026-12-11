@@ -1723,7 +1723,7 @@ function createPhoneRemoteServer({ encrypted = false } = {}) {
     'Play a ringtone on the device at full volume, even in silent mode — useful for locating a lost phone.',
     { deviceId: z.string() },
     async ({ deviceId }, { authInfo }) => {
-      if (!signaling.sendToPhone(authInfo.userId, deviceId, { type: 'ring' })) return offline();
+      if (!(await signaling.sendToPhone(authInfo.userId, deviceId, { type: 'ring' }))) return offline();
       return textResult('Ringing device.');
     }
   );
@@ -1737,7 +1737,7 @@ function createPhoneRemoteServer({ encrypted = false } = {}) {
       count: z.number().int().min(1).max(10).optional().describe('Number of blinks (default 3)'),
     },
     async ({ deviceId, count }, { authInfo }) => {
-      if (!signaling.sendToPhone(authInfo.userId, deviceId, { type: 'flash', count: count ?? 3 })) return offline();
+      if (!(await signaling.sendToPhone(authInfo.userId, deviceId, { type: 'flash', count: count ?? 3 }))) return offline();
       return textResult('Flashing light.');
     }
   );

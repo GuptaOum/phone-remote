@@ -18,10 +18,13 @@ const TOTAL_TIMEOUT_MS = 5 * 60 * 1000;
 const RETRY_MS = 3000;
 const CAPS_TIMEOUT_MS = 5000;
 const EVERYTHING = { has: () => true }; // sealed messages can only be from the phone
+const REMOVED = 'The phone no longer accepts this computer: its pairing was removed in the app, so nothing was done. '
+  + 'To use it again, the user runs: node agent/index.mjs pair';
 
 /** One phone: a socket to the server and the encrypted line inside it. */
 export class Phone {
   ready = false;
+  refused = false; // the phone no longer knows this computer
   outdated = false;
   caps = [];
   size = { screenW: null, screenH: null };
@@ -43,7 +46,10 @@ export class Phone {
       sealedIn: EVERYTHING,
       send: (obj) => this.#raw(obj),
       deliver: (msg, bytes) => this.#deliver(msg, bytes),
-      onChange: () => onPairing?.(this.channel.pairing),
+      onChange: () => {
+        this.#checkLine();
+        onPairing?.(this.channel.pairing);
+      },
     });
   }
 
@@ -69,6 +75,16 @@ export class Phone {
 
   #emit(msg, bytes) { for (const fn of [...this.#listeners]) fn(msg, bytes); }
 
+  /** The phone turned the encrypted line down: stop calling it ready. */
+  #checkLine() {
+    const { status, reason } = this.channel;
+    if (status !== 'failed') return;
+    this.ready = false;
+    clearTimeout(this.#capsTimer);
+    if (reason === 'unknown_browser' || reason === 'lost_key') this.refused = true;
+    this.#emit({ type: '_failed' });
+  }
+
   #raw(obj) {
     if (this.#ws?.readyState !== 1) return false;
     this.#ws.send(JSON.stringify(obj));
@@ -80,6 +96,7 @@ export class Phone {
       clearTimeout(this.#capsTimer);
       this.caps = msg.caps;
       this.ready = true;
+      this.refused = false;
       this.outdated = false;
       this.#emit({ type: '_ready' });
       return;
@@ -142,6 +159,7 @@ export function bridge(phones) {
   const nextId = () => `h-${process.pid}-${Date.now().toString(36)}-${counter++}`;
   const get = (deviceId) => {
     const phone = phones.get(deviceId);
+    if (phone?.refused) throw new Error(REMOVED);
     if (!phone?.ready) throw lost('Device is offline');
     return phone;
   };
@@ -165,6 +183,7 @@ export function bridge(phones) {
     const total = setTimeout(() => done(reject, new Error('The transfer took too long.')), TOTAL_TIMEOUT_MS);
     const off = phone.listen((msg, bytes) => {
       if (msg.type === '_ws_closed') return done(reject, lost('The connection to the phone was lost.'));
+      if (msg.type === '_failed' && phone.refused) return done(reject, new Error(REMOVED));
       try {
         const value = match(msg, bytes, arm);
         if (value !== undefined) done(resolve, value);
@@ -174,6 +193,15 @@ export function bridge(phones) {
     });
     arm();
     try { start(); } catch (e) { done(reject, e); }
+  });
+
+  // Ring, flash and the pieces of a file are not answered one by one, and a
+  // session the phone has dropped swallows them: prove the line works first.
+  const checkLine = (phone) => wait(phone, {
+    timeoutMs: 8000,
+    timeout: 'Phone did not respond in time',
+    match: (msg) => (msg.type === '_ready' ? true : undefined),
+    start: () => put(phone, { type: 'hi' }),
   });
 
   const requestFromPhone = async (userId, deviceId, buildMsg, timeoutMs = 15000) => {
@@ -237,6 +265,7 @@ export function bridge(phones) {
 
   const uploadToPhone = async (userId, deviceId, path, buffer) => {
     const phone = get(deviceId);
+    await checkLine(phone);
     // Sent once more, from the start, if the connection drops on the way.
     await retrying(() => uploadSealed({
       file: new Blob([buffer]),
@@ -251,10 +280,16 @@ export function bridge(phones) {
   const signaling = {
     PRIVATE_MESSAGE: '',
     presence: { isOnline: (userId, deviceId) => !!phones.get(deviceId)?.ready },
+    // The tools ask this before they run, and answer PRIVATE_MESSAGE when true.
     isPrivate(userId, deviceId) {
+      const phone = phones.get(deviceId);
+      if (phone?.refused) {
+        signaling.PRIVATE_MESSAGE = REMOVED; // not `this`: the tools call through a proxy
+        return true;
+      }
       // Private mode is what the encrypted line is for. Only an old app is refused.
-      if (!phones.get(deviceId)?.outdated) return false;
-      this.PRIVATE_MESSAGE = 'The Phone Remote app on this phone is too old for the encrypted helper. Update the app.';
+      if (!phone?.outdated) return false;
+      signaling.PRIVATE_MESSAGE = 'The Phone Remote app on this phone is too old for the encrypted helper. Update the app.';
       return true;
     },
     isLocationSealed: () => false,
@@ -264,9 +299,10 @@ export function bridge(phones) {
       const phone = phones.get(deviceId);
       return !!phone?.ready && phone.caps.includes(cap);
     },
-    sendToPhone: (userId, deviceId, msg) => {
-      const phone = phones.get(deviceId);
-      return !!phone?.ready && phone.send(msg);
+    sendToPhone: async (userId, deviceId, msg) => {
+      const phone = get(deviceId);
+      await checkLine(phone);
+      return phone.send(msg);
     },
     controlPhone: async (userId, deviceId, msg, timeoutMs = 6000) => {
       const reply = await requestFromPhone(userId, deviceId, (id) => ({ ...msg, id }), timeoutMs);

@@ -79,6 +79,7 @@ const received = new Map(); // path -> bytes uploaded to the phone
 const uploads = new Map();
 const plainCommands = []; // commands that reached the phone unencrypted
 let clipboard = 'nothing yet';
+let flashes = 0;
 let privateMode = false;
 let dropAtChunk = -1; // the phone loses its network when this piece of an upload arrives
 let dropAtPiece = -1; // the same, when it is about to send this piece of a download
@@ -108,6 +109,7 @@ async function command(m, bytes, sealed) {
     case 'clipboard': return answer('clipboard_result', { kind: 'text', text: clipboard });
     case 'set_clipboard': clipboard = m.text; return answer('set_clipboard_result', {});
     case 'pf_list': return reply({ type: 'pf_list_result', id: m.id, path: m.path, entries: Array.from({ length: 40 }, (_, i) => ({ name: `file-${i}.txt`, path: `${m.path}/file-${i}.txt`, type: 'file', size: 100 + i, modified: Date.now() })) });
+    case 'flash': flashes += 1; return undefined;
     case 'screenshot':
       if (sealed) return reply({ type: 'screenshot_result' }, picture);
       return phoneSocket.send(Buffer.concat([Buffer.from([3]), picture]));
@@ -341,6 +343,20 @@ try {
   assert.match(text(await link('get_ui_tree', d)), /Private mode/);
   assert.match(text(await encrypted('get_ui_tree', d)), /Row number 5/);
   console.log('\nok  Private mode: the link is refused, the helper still works');
+
+  assert.ok(!(await encrypted('flash_light', { ...d, count: 5 })).isError);
+  await until('the flash', () => flashes === 1);
+  // The helper is removed on the phone: say so, and never claim it worked.
+  sim.peers.clear();
+  sim.session = null;
+  for (const [name, args] of [['flash_light', d], ['ring', d], ['get_device_status', d]]) {
+    const r = await encrypted(name, args);
+    assert.ok(r.isError, `${name} after removal: ${text(r)}`);
+    assert.match(text(r), /pairing was removed.*agent\/index\.mjs pair/, `${name}: ${text(r)}`);
+  }
+  assert.match(text(await encrypted('list_devices', {})), /not paired with this computer/);
+  assert.equal(flashes, 1, 'nothing reached the phone after removal');
+  console.log('ok  helper: a removed pairing is reported, not claimed as done');
 
   // A reinstalled app has a new id: the helper must say so, not list nothing.
   const kept = JSON.parse(readFileSync(join(home, 'agent.json'), 'utf8'));
