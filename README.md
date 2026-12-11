@@ -8,6 +8,7 @@ from a web dashboard. No root. Free and open source (MIT), hosted or
 self-hosted.
 
 [End-to-end encryption](#end-to-end-encryption) ·
+[Pair step by step](#pair-for-encryption-step-by-step) ·
 [Quick start](#quick-start) ·
 [What you can ask](#what-you-can-ask) ·
 [Hosted on AWS](#hosted-on-aws) ·
@@ -55,6 +56,83 @@ phone refuse anything that is not encrypted.
 - **Stored files too.** Files in Server storage are locked with a password only you know.
 
 Protocol, threat model and tests: [docs/E2EE.md](docs/E2EE.md).
+
+## Pair for encryption, step by step
+
+Pairing is a one-time handshake between your phone and one other device. You
+type two short codes yourself, and from then on only those two can read what
+they send each other. The server just passes sealed messages along.
+
+Each browser and each computer that runs an AI helper pairs **once, separately**.
+Whichever you pair, the phone always starts it.
+
+> **Two rules.** Only type a code you can see on your own screen, never one that
+> someone sends or reads out to you. And do the phone and typing steps yourself:
+> an AI should never pair for you.
+
+### A. A browser (the dashboard)
+
+1. Sign in to the dashboard and pick your phone.
+2. On the phone, open Phone Remote, tap the **lock** at the top, then **Pair a browser**. The phone now waits for 3 minutes.
+3. In the browser, click **Pair with phone**, then **Pair**. It shows a six-digit code.
+4. Type that code into the phone.
+5. The phone shows its own six-digit code. Type it into the browser and click **Finish**.
+6. Done. The lock shows encrypted, and **Private mode** is now on: the phone refuses anything that is not encrypted.
+
+If the two codes were ever different, nothing gets paired: someone was in the middle.
+
+### B. An AI chatbot (Claude, Cursor, Codex, Antigravity, VS Code, or any app that can run a local MCP server)
+
+The AI never talks to the phone directly. A small **helper** on your computer
+does the encrypting, and your AI app starts it like any other MCP tool.
+Works in desktop and command-line AI apps; a chatbot that only lives in a web
+page (claude.ai in a browser) cannot run it, and uses the server address
+instead, which is not encrypted.
+
+**1. Install the helper (once).** You need [Node.js](https://nodejs.org) 22 or newer.
+
+```bash
+git clone https://github.com/GuptaOum/phone-remote
+cd phone-remote/server
+npm install --omit=dev
+cd ..
+node agent/index.mjs login
+```
+
+**2. Pair it with the phone (once).**
+
+1. On the phone, open Phone Remote, tap the **lock**, then **Pair a browser**.
+2. On your computer, run `node agent/index.mjs pair` and press Enter when it asks.
+3. Type the code your computer shows into the phone.
+4. Type the code the phone then shows into your computer.
+
+**3. Add the helper to your AI app.** Use the full path to `agent/index.mjs`.
+
+| AI app | How |
+|---|---|
+| Claude Code | `claude mcp add phone-remote-private -- node /full/path/phone-remote/agent/index.mjs` |
+| OpenAI Codex | `codex mcp add phone-remote-private -- node /full/path/phone-remote/agent/index.mjs` |
+| Claude Desktop, Cursor, Antigravity | Add this under `mcpServers` in the app's MCP config file (`mcp.json`, `mcp_config.json` or similar), then restart the app |
+| VS Code | The same, under `servers` in `.vscode/mcp.json`, with `"type": "stdio"` |
+
+```json
+"phone-remote-private": {
+  "command": "node",
+  "args": ["/full/path/phone-remote/agent/index.mjs"]
+}
+```
+
+**4. Switch off the plain connector** in that AI app, if you added one.
+Otherwise the AI may pick it, and it is not encrypted.
+
+**5. Try it.** Start a new chat and ask *"Check my phone."* A paired, encrypted
+helper answers with the phone's status.
+
+**If it fails:** *"not pairing"* means the phone was not on **Pair a browser**
+when you pressed Enter, so start again from the phone. *"Removed"* or *"not
+paired"* means the phone forgot this computer (you removed it, or reinstalled
+the app): run `node agent/index.mjs pair` again. To undo it all, run
+`node agent/index.mjs unpair` and remove the computer in the phone app.
 
 ## What you can ask
 
