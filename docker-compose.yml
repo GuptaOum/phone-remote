@@ -136,6 +136,9 @@ services:
         denied-peer-ip=192.168.0.0-192.168.255.255
         user-quota=12
         total-quota=200
+        # Bytes per second for one relayed session (4 Mbit/s). The app's camera
+        # tops out at 1.5 Mbit/s, so video has room; bulk traffic does not.
+        max-bps=500000
         log-file=stdout
         simple-log
         EOF
