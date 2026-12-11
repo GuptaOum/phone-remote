@@ -26,6 +26,12 @@ when it is lost.
 The plugin runs nothing on your computer. It has no hooks, scripts or local
 servers; it only points Claude at the remote MCP server and adds the skill.
 
+For **end-to-end encryption** there is a separate, optional helper that is not
+part of this plugin: a small Node program on your computer that your AI app
+talks to over stdio. It encrypts everything before it reaches the server, which
+then only relays sealed messages. Setup is in the
+[main README](https://github.com/GuptaOum/phone-remote#encrypted-option-end-to-end).
+
 ## Setup
 
 1. Install the free Phone Remote Android app on your phone

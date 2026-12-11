@@ -200,6 +200,14 @@ computer. Switch off the plain connector in that AI app afterwards.
 The last command is for Claude Code; [other AI apps](agent/README.md) that run
 on your computer take the same one in their config file.
 
+**How it runs.** The helper is a small Node program on your computer. Your AI app
+starts it and talks to it over stdio (its input and output pipes, no network
+port). The helper seals each request, sends it through the server to the phone,
+and unseals the reply before handing it back to the AI. Files you fetch or send
+use a one-time link that only your own computer can open (`127.0.0.1`, valid
+for a few minutes). The helper is not part of the plugin zip: you add it with
+the command above.
+
 ### Teach it your phone
 
 The [`phone-remote` skill](plugin/skills/phone-remote) shows agents the
