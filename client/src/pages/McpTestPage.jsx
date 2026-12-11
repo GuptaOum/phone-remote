@@ -163,9 +163,9 @@ export default function McpTestPage() {
         </div>
         <p className="muted" style={{ marginBottom: 14 }} role="status">
           {!selectedDeviceId ? 'Choose a phone on the overview page first.'
-            : blocked ? 'Not needed here: this test uses the address above, and your phone is refusing it as it should. Pairing this browser does not change that.'
+            : blocked ? 'Your phone is in Private mode, so it refuses this test, as it should. To run it, tap the lock in the phone app and turn Private mode off, then turn it back on when you are done. While it is off, agents using the address above can reach your phone.'
             : executedCount > 0 ? `${executedCount} of ${TESTS.length} run: ${passCount} passed, ${failCount} failed.`
-            : 'Tries the tools an agent would use. It only reads, and presses Home once.'}
+            : 'Checks the address above with the tools an agent would use, not the encrypted helper. It only reads, and presses Home once.'}
         </p>
         {!blocked && (
           <ul className="rows">
