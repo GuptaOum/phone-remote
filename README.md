@@ -10,6 +10,7 @@ self-hosted.
 [End-to-end encryption](#end-to-end-encryption) ·
 [Quick start](#quick-start) ·
 [What you can ask](#what-you-can-ask) ·
+[Hosted on AWS](#hosted-on-aws) ·
 [Safety](#safety)
 
 ## Demo
@@ -147,11 +148,41 @@ It keeps working in the background, even when closed.
 flashlight still work. Tapping, typing, opening apps, the screen and the
 clipboard need it unlocked. Nothing gets past your PIN or fingerprint.
 
+## Hosted on AWS
+
+The hosted service at `https://65-1-96-152.sslip.io` runs on one **AWS EC2**
+server in Mumbai (`ap-south-1`) with a fixed Elastic IP. Everything is packaged
+with Docker Compose:
+
+```mermaid
+flowchart LR
+    U["Browser · AI agent · phone"] -->|HTTPS 443| N["nginx<br/>TLS (Let's Encrypt)"]
+    N --> A["app<br/>Node.js · MCP · signalling · dashboard"]
+    U -.->|video, only if direct is blocked| T["coturn<br/>relay, 4 Mbit/s per session"]
+    A --> D[("SQLite<br/>accounts · devices")]
+```
+
+- **Deploys:** every push to `main` is tested by GitHub Actions, then built and
+  swapped in blue-green, so the old version keeps serving until the new one is
+  healthy.
+- **Open ports:** 80 and 443 for the site, the relay's 3478 and its media range
+  (49160–49200/udp), and SSH for administration.
+- **What it keeps:** your email, a hashed password and your phones' names. With
+  encryption on, the server relays sealed messages it cannot read, so AWS holds
+  no readable screens, files, typing or location. Stored files are encrypted
+  before upload.
+- **Run your own:** the same stack runs on any server with Docker. See
+  [docs/TECHNICAL.md](docs/TECHNICAL.md#production-deployment).
+
 ## Safety
 
 You stay in control:
 
-- **Pair your devices** and keep Private mode on.
+- **Pair your devices** and keep Private mode on. Then nobody on the network,
+  and not even the server, can read or drive the phone.
+- **The phone's own screens stay hands-off.** While the app is in front, remote
+  control cannot tap or type in it, so nothing remote, an AI helper included,
+  can switch Private mode off or answer a pairing prompt.
 - **Cut off access any time:** remove a computer, browser or phone from the dashboard or the app.
 - Use a strong, unique password, and connect only AI tools you trust.
 - Keep `~/.phone-remote/agent.json` to yourself: it holds the helper's sign-in and keys.
