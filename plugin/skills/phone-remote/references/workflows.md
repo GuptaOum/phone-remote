@@ -30,6 +30,11 @@ anything on screen.
 
 ## Send a WhatsApp message
 
+When you have the number, call `send_message(app, phone, text)`: it opens the
+chat, sends, and says so only once it has seen the text in the chat. It still
+sends a real message, so confirm the wording and recipient first if they came
+from you. The steps below are for a contact you can only find by name.
+
 1. `open_url("https://wa.me/<countrycode><number>?text=<url-encoded text>")`
    (no `+`, no spaces). For a saved contact with no number: `open_app("WhatsApp")`,
    tap the search icon, `type_text(name, method:"paste")`, `wait_for(text=name)`,

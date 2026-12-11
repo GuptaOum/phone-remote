@@ -149,12 +149,14 @@ async function serve() {
         const all = (await api(config, '/api/devices')).devices;
         const marked = all.filter((d) => store.marked(d.id));
         await connect(marked);
-        listed = marked.filter((d) => !phones.get(d.id)?.refused);
+        const refused = (d) => phones.get(d.id)?.refused;
         // An empty list would look like "no phone": say what is really wrong.
-        if (!listed.length && all.length) {
+        if (marked.every(refused) && all.length) {
           throw new Error(`${all.map((d) => d.name || d.model).join(', ')} is on this account but not paired with this computer`
             + ' (removed in the app, or the app was reinstalled). Run: node agent/index.mjs pair');
         }
+        // A phone that dropped this computer stays listed, offline, with what to do.
+        listed = marked.map((d) => (refused(d) ? { ...d, note: 'It removed this computer in the app. Run: node agent/index.mjs pair' } : d));
         return listed;
       },
     },

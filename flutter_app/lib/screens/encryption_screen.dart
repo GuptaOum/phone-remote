@@ -90,8 +90,8 @@ class _EncryptionScreenState extends State<EncryptionScreen> {
     if (on &&
         !await _ask(
             'Turn on Private mode?',
-            'Only your paired browsers will be able to use this phone. '
-                'Claude and other AI agents stop working with it until you turn this off.',
+            'Only your paired browsers and the encrypted AI helper will be able to use this phone. '
+                'Claude connected through the Phone Remote server, without the helper, stops working with it until you turn this off.',
             'Turn on')) {
       return;
     }

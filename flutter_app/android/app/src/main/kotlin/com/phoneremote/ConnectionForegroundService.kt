@@ -992,6 +992,8 @@ class ConnectionForegroundService : Service() {
         } catch (_: Exception) {}
     }
 
+    private val OWN_SCREEN_ACTIONS = setOf("tap", "swipe", "long_press", "scroll", "text", "paste")
+
     private fun handleControl(json: JSONObject) {
         val id = json.optString("id")
         val action = json.optString("action")
@@ -1012,6 +1014,14 @@ class ConnectionForegroundService : Service() {
         }
         val gestureAck = { ok: Boolean ->
             controlAck(id, action, ok, "gesture_rejected_by_system")
+        }
+        // Phone Remote's own screens (pairing, Private mode) are for the person
+        // holding the phone. Whatever is controlling it from afar, a paired AI
+        // helper included, may not tap, swipe or type there. Back, Home and
+        // Recents still work, so it can always leave.
+        if (action in OWN_SCREEN_ACTIONS && svc.foregroundPackage() == packageName) {
+            controlAck(id, action, false, "own_screen_hands_off")
+            return
         }
         try {
             when (action) {
@@ -1511,7 +1521,7 @@ class ConnectionForegroundService : Service() {
         val info = try {
             packageManager.getApplicationInfo(pkg, 0)
         } catch (_: Exception) {
-            reply(false) { put("error", "No installed app has package \"$pkg\"") }; return
+            reply(false) { put("error", "No installed app has package \"$pkg\" that Phone Remote can see (a typo, or an app with no launcher icon, which Android hides from it)") }; return
         }
         if (info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0) {
             reply(false) { put("error", "$pkg is a system app and can't be uninstalled") }; return
@@ -1550,7 +1560,7 @@ class ConnectionForegroundService : Service() {
         val info = try {
             packageManager.getApplicationInfo(pkg, 0)
         } catch (_: Exception) {
-            reply(false) { put("error", "No installed app has package \"$pkg\"") }; return
+            reply(false) { put("error", "No installed app has package \"$pkg\" that Phone Remote can see (a typo, or an app with no launcher icon, which Android hides from it)") }; return
         }
         val name = try { packageManager.getApplicationLabel(info).toString() } catch (_: Exception) { pkg }
         val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -1685,7 +1695,7 @@ class ConnectionForegroundService : Service() {
         if (needsPkg) {
             if (pkg.isEmpty()) { reply(false) { put("error", "Page \"$page\" needs a package") }; return }
             val info = try { packageManager.getApplicationInfo(pkg, 0) } catch (_: Exception) {
-                reply(false) { put("error", "No installed app has package \"$pkg\"") }; return
+                reply(false) { put("error", "No installed app has package \"$pkg\" that Phone Remote can see (a typo, or an app with no launcher icon, which Android hides from it)") }; return
             }
             appName = try { packageManager.getApplicationLabel(info).toString() } catch (_: Exception) { pkg }
         }

@@ -65,6 +65,7 @@ The server still sees how many files there are, their sizes and dates, and any f
 - **The dashboard's own code comes from the server.** A hacked server could send a page that leaks what you see. This is true of every web app; only an installed client would fix it.
 - **Who and when.** The server still sees that you are connected, message sizes and timing, and when a stream starts.
 - **Without Private mode**, the phone still obeys the server's ordinary (`/mcp`) commands, so a hacked server could use them to look at the phone.
+- **Phone Remote's own screens are hands-off to remote control.** While the app itself is in front, the phone refuses remote taps, swipes, scrolls and typing, from the server, a paired browser or the AI helper alike. So nothing remote can switch Private mode off or answer a pairing prompt; only the person holding the phone can. Back, Home and Recents still work. (If the phone cannot tell which app is in front at that instant, it does not block.)
 - **Availability.** The server can always refuse to deliver.
 - **A stolen unlocked phone or computer**, or malware on either.
 

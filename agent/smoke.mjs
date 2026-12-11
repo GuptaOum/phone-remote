@@ -80,12 +80,16 @@ const uploads = new Map();
 const plainCommands = []; // commands that reached the phone unencrypted
 let clipboard = 'nothing yet';
 let flashes = 0;
+// A pretend WhatsApp Business chat, for send_message.
+let chat = null; // { box, ignoreTaps }
+let chatMode = 'normal'; // normal | noPrefill | ignoreFirstTap | neverSends | noSend
+const chatSent = [];
 let privateMode = false;
 let dropAtChunk = -1; // the phone loses its network when this piece of an upload arrives
 let dropAtPiece = -1; // the same, when it is about to send this piece of a download
 let dropSilently = false; // a network switch: the old connection is left hanging
 let askedFrom = [];
-const CAPS = ['control_ack', 'device_status', 'ui_tree', 'clipboard', 'set_clipboard', 'e2e1'];
+const CAPS = ['control_ack', 'device_status', 'ui_tree', 'clipboard', 'set_clipboard', 'open_url', 'open_url_package', 'e2e1'];
 const location = { type: 'location', lat: 12.5, lng: 77.5, accuracy: 10, altitude: 900, timestamp: Date.now() };
 const nodes = Array.from({ length: 60 }, (_, i) => ({ text: `Row number ${i}`, cls: 'TextView', x: 0.5, y: (i + 1) / 62, clickable: true }));
 
@@ -104,8 +108,34 @@ async function command(m, bytes, sealed) {
   switch (m.type) {
     case 'hi': reply({ type: 'caps', caps: CAPS }); return reply(location);
     case 'device_status': return answer('device_status_result', { battery: 80, screenOn: true, accessibilityEnabled: true, notificationAccess: true, network: 'wifi', screenW: 1080, screenH: 2400, model: 'Pretend', androidSdk: 34, language: 'en' });
-    case 'ui_tree': return answer('ui_tree_result', { package: 'com.example', nodes });
-    case 'control': return answer('control_ack', { action: m.action });
+    case 'ui_tree':
+      if (chat) {
+        const SEND = { x: 0.907, y: 0.909 };
+        return answer('ui_tree_result', {
+          package: 'com.whatsapp.w4b',
+          nodes: [
+            { desc: 'Back', cls: 'Button', x: 0.07, y: 0.085, f: 'c' },
+            { text: 'Pretend contact', x: 0.32, y: 0.083, f: 'c' },
+            ...chatSent.map((t, i) => ({ text: t, x: 0.6, y: 0.3 + i * 0.05 })),
+            { text: chat.box || 'Message', cls: 'EditText', x: 0.42, y: 0.91, f: 'cef' },
+            ...(chat.box && chatMode !== 'noSend' ? [{ desc: 'Send', cls: 'ImageButton', ...SEND, f: 'c' }] : []),
+          ],
+        });
+      }
+      return answer('ui_tree_result', { package: 'com.example', nodes });
+    case 'open_url': {
+      const link = /wa\.me\/(\d+)\?text=(.*)$/.exec(m.url || '');
+      if (!link || m.package !== 'com.whatsapp.w4b') return answer('open_url_result', { ok: false, error: 'not a chat link' });
+      chat = { box: chatMode === 'noPrefill' ? '' : decodeURIComponent(link[2]), ignoreTaps: chatMode === 'ignoreFirstTap' ? 1 : chatMode === 'neverSends' ? Infinity : 0 };
+      return answer('open_url_result', {});
+    }
+    case 'control':
+      if (chat && m.action === 'paste') chat.box = m.value;
+      if (chat && m.action === 'tap' && Math.abs(m.x - 0.907) < 0.05 && Math.abs(m.y - 0.909) < 0.05 && chat.box) {
+        if (chat.ignoreTaps > 0) chat.ignoreTaps -= 1;
+        else { chatSent.push(chat.box); chat.box = ''; }
+      }
+      return answer('control_ack', { action: m.action });
     case 'clipboard': return answer('clipboard_result', { kind: 'text', text: clipboard });
     case 'set_clipboard': clipboard = m.text; return answer('set_clipboard_result', {});
     case 'pf_list': return reply({ type: 'pf_list_result', id: m.id, path: m.path, entries: Array.from({ length: 40 }, (_, i) => ({ name: `file-${i}.txt`, path: `${m.path}/file-${i}.txt`, type: 'file', size: 100 + i, modified: Date.now() })) });
@@ -164,7 +194,7 @@ async function openPhone() {
       raw({ type: 'register', role: 'phone', agent: 'service', deviceId: DEVICE, deviceName: 'Pretend phone', screenW: 1080, screenH: 2400, model: 'Pretend', caps: CAPS, privateMode });
       setTimeout(() => raw(location), 200);
     } else if (m.type === 'e2e' || m.type === 'e2e_hs') sim.receive(m);
-    else if (/^(ui_tree|device_status|control|screenshot|pf_list|pf_download|pf_upload|clipboard|set_clipboard)/.test(m.type) && m.type !== 'pf_download_cancel') {
+    else if (/^(ui_tree|device_status|control|screenshot|pf_list|pf_download|pf_upload|clipboard|set_clipboard|open_url)/.test(m.type) && m.type !== 'pf_download_cancel') {
       plainCommands.push(m.type);
       if (!privateMode) command(m, null, false);
     }
@@ -335,6 +365,33 @@ try {
   }
   console.log(`| Fetch a 2 MB file | ${linkFiles.down.toFixed(0)} | ${helperFiles.down.toFixed(0)} |`);
   console.log(`| Send a 2 MB file | ${linkFiles.up.toFixed(0)} | ${helperFiles.up.toFixed(0)} |`);
+
+  // send_message says "sent" only when it has seen the text in the chat and the box empty.
+  for (const [name, call] of [['link', link], ['helper', encrypted]]) {
+    plainCommands.length = 0;
+    const send = (mode, extra = {}) => {
+      chatMode = mode;
+      chatSent.length = 0;
+      return call('send_message', { ...d, app: 'whatsapp_business', phone: '+91 95699-40885', text: `hello from ${name}`, ...extra });
+    };
+    for (const mode of ['normal', 'noPrefill', 'ignoreFirstTap']) {
+      const r = await send(mode);
+      assert.ok(!r.isError, `${name} ${mode}: ${text(r)}`);
+      assert.match(text(r), /Confirmed.*box is empty/);
+      assert.match(text(r), /Pretend contact/, 'the reply names the chat');
+      assert.deepEqual(chatSent, [`hello from ${name}`], `${name} ${mode}: sent exactly once`);
+    }
+    const noButton = await send('noSend');
+    assert.ok(noButton.isError && /no Send button/.test(text(noButton)), text(noButton));
+    const stuck = await send('neverSends');
+    assert.ok(stuck.isError && /still in the box/.test(text(stuck)), text(stuck));
+    assert.deepEqual(chatSent, [], `${name}: a message that did not go is never reported as sent`);
+    const wrongApp = await send('normal', { phone: '12' });
+    assert.ok(wrongApp.isError && /digits only/.test(text(wrongApp)));
+    if (name === 'helper') assert.deepEqual(plainCommands, [], 'send_message stays encrypted');
+    console.log(`ok  ${name}: send_message confirms the text went, and never claims a send that did not`);
+  }
+  chat = null;
 
   // Private mode: the phone takes nothing that is not encrypted.
   privateMode = true;

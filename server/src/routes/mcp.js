@@ -240,6 +240,7 @@ const CONTROL_ERRORS = {
   accessibility_not_enabled: "Nothing happened: the phone's Accessibility Service is off, which is what performs taps and typing. Turn it on at Settings → Accessibility → Phone Remote. Until then every touch command will no-op.",
   no_focused_text_field: 'Nothing was typed: no text field is focused. Tap the field first (get_ui_tree shows it as flag "f"), then type_text again.',
   gesture_rejected_by_system: 'Android refused the gesture. The screen is likely off or locked, or a system dialog is capturing input. Check get_ui_tree (take_screenshot only if the tree does not explain it); press_key "home" often clears it.',
+  own_screen_hands_off: "Not done: Phone Remote's own screens (pairing and Private mode) can only be used by the person holding the phone, never remotely. Leave the app with press_key home or open_app, or ask the user to do this step on the phone.",
   screen_size_unknown: 'The phone has not reported its screen size yet, so the coordinates could not be resolved. Wait a second and retry.',
   key_not_accepted: 'The phone did not accept that key press.',
   paste_rejected: 'The focused field refused the paste. Make sure a text field is focused (tap it first). If it is, the app may block pasting — try type_text without method:"paste".',
@@ -303,6 +304,79 @@ function treeMatches(tree, { text, id, app }) {
   if (id) return nodes.some((n) => String(n.id || '').toLowerCase().includes(id.toLowerCase()));
   const needle = String(text).toLowerCase();
   return nodes.some((n) => `${n.text || ''} ${n.desc || ''}`.toLowerCase().includes(needle));
+}
+
+// ── send_message: a WhatsApp text that is only called sent once it is seen to be ──
+
+const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+const isEditBox = (n) => /EditText/.test(n.cls || '') && (n.f || '').includes('e');
+const emptyBox = (n) => !n || /^(message|type a message)?$/i.test(squash(n.text || n.desc));
+
+async function readChat(userId, deviceId) {
+  const t = await fetchUiTree(userId, deviceId, false, 6000);
+  const nodes = t.nodes || [];
+  return { pkg: t.package, nodes, box: [...nodes].reverse().find(isEditBox) };
+}
+
+/** The name in the chat's top bar, so the reply says who it went to. */
+const chatTitle = (nodes) => nodes.find((n) => n.y < 0.12 && squash(n.text) && !/^back$/i.test(squash(n.text)))?.text;
+
+async function sendWhatsApp(userId, deviceId, { pkg, appName, number, text }) {
+  const want = squash(text);
+  const start = want.slice(0, 40);
+  const opened = await signaling.requestFromPhone(
+    userId, deviceId,
+    (id) => ({ type: 'open_url', id, url: `https://wa.me/${number}?text=${encodeURIComponent(text)}`, package: pkg }),
+    12000, 'open_url'
+  );
+  if (!opened.ok) return textResult(opened.error || 'Could not open the chat.', true);
+
+  // Wait for the chat itself: its message box, in the right app.
+  let chat;
+  for (const until = Date.now() + 9000; ;) {
+    await sleep(600);
+    chat = await readChat(userId, deviceId);
+    if ((chat.pkg === pkg && chat.box) || Date.now() > until) break;
+  }
+  if (chat.pkg !== pkg || !chat.box) {
+    return textResult(`The ${appName} chat did not open (the number may not be on WhatsApp, or a dialog is in the way). Nothing was sent. Check get_ui_tree.`, true);
+  }
+  const who = chatTitle(chat.nodes);
+
+  // The link fills the box in. If it did not, put the text in ourselves; if the
+  // box holds something else, that is the user's own draft: leave it alone.
+  if (emptyBox(chat.box)) {
+    const tapped = await runControl(userId, deviceId, { type: 'control', action: 'tap', x: chat.box.x, y: chat.box.y });
+    if (tapped.err) return tapped.err;
+    await sleep(500);
+    const pasted = await runControl(userId, deviceId, { type: 'control', action: 'paste', value: text, replace: true });
+    if (pasted.err) return pasted.err;
+    await sleep(600);
+    chat = await readChat(userId, deviceId);
+  }
+  if (squash(chat.box?.text || chat.box?.desc).slice(0, 60) !== want.slice(0, 60)) {
+    return textResult(`The message box does not hold the text${emptyBox(chat.box) ? '' : ' (it has a draft of the user\'s own in it)'}. Nothing was sent.`, true);
+  }
+
+  // Tap Send, then look. One more tap only if the text is still in the box.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const send = chat.nodes.find((n) => /^send$/i.test(squash(n.desc || n.text)) && (n.f || '').includes('c'));
+    if (!send) return textResult('There is no Send button on screen, so nothing was sent. Check get_ui_tree.', true);
+    const tapped = await runControl(userId, deviceId, { type: 'control', action: 'tap', x: send.x, y: send.y });
+    if (tapped.err) return tapped.err;
+    for (const until = Date.now() + 5000; Date.now() < until;) {
+      await sleep(600);
+      chat = await readChat(userId, deviceId);
+      if (chat.pkg !== pkg) return textResult('Send was tapped but the chat is no longer on screen, so I cannot confirm it went. Check the chat before sending again.', true);
+      if (!emptyBox(chat.box)) continue;
+      const bubble = chat.nodes.some((n) => !isEditBox(n) && squash(n.text).startsWith(start));
+      return bubble
+        ? textResult(`Sent on ${appName} to +${number}${who ? ` (chat "${who}")` : ''}: "${want.length > 80 ? `${want.slice(0, 80)}…` : want}". Confirmed: the text is in the chat and the box is empty.${tapped.note}`)
+        : textResult(`Send was tapped and the box is empty, but the text is not visible in the chat. It has probably gone: check the chat with get_ui_tree before sending it again.`, true);
+    }
+    if (emptyBox(chat.box)) break;
+  }
+  return textResult('Send was tapped but the text is still in the box, so the message did not go. It was left unsent; check get_ui_tree.', true);
 }
 
 const PHONE_BASE = '/storage/emulated/0';
@@ -422,13 +496,13 @@ const READ_ONLY_TOOLS = new Set([
 ]);
 const DESTRUCTIVE_TOOLS = new Set(['uninstall_app', 'clear_app_storage', 'delete_file']);
 // Reach outside this server and the phone (arbitrary URLs).
-const OPEN_WORLD_TOOLS = new Set(['open_url', 'send_url']);
+const OPEN_WORLD_TOOLS = new Set(['open_url', 'send_url', 'send_message']);
 // share_file's `phone` option is a WhatsApp feature.
 const WHATSAPP_PACKAGES = new Set(['com.whatsapp', 'com.whatsapp.w4b']);
 const TOOL_TITLES = {
   list_devices: 'List devices', get_location: 'Get location', get_device_status: 'Get device status',
   get_foreground_app: 'Get foreground app', get_ui_tree: 'Read screen (UI tree)', wait_for: 'Wait for screen element',
-  find_contact: 'Find a contact', list_apps: 'List installed apps', find_unused_apps: 'Find unused apps', open_url: 'Open URL or deep link',
+  find_contact: 'Find a contact', send_message: 'Send a WhatsApp message', list_apps: 'List installed apps', find_unused_apps: 'Find unused apps', open_url: 'Open URL or deep link',
   uninstall_app: 'Uninstall app', clear_app_storage: 'Clear app cache / data', read_notifications: 'Read notifications',
   take_screenshot: 'Take screenshot', tap: 'Tap', long_press: 'Long press', swipe: 'Swipe', scroll: 'Scroll',
   collect_list: 'Read a whole scrolling list',
@@ -527,7 +601,8 @@ function createPhoneRemoteServer({ encrypted = false } = {}) {
         const size = online ? signaling.getDeviceScreenSize(authInfo.userId, d.id) : null;
         return {
           deviceId: d.id, name: d.name, model: d.model, online,
-          ...(signaling.isPrivate(authInfo.userId, d.id) ? { privateMode: true } : {}),
+          ...(!d.note && signaling.isPrivate(authInfo.userId, d.id) ? { privateMode: true } : {}),
+          ...(d.note ? { note: d.note } : {}),
           screenWidth: size?.screenW ?? null, screenHeight: size?.screenH ?? null,
           lastSeen: d.last_seen ? new Date(d.last_seen).toISOString() : null,
         };
@@ -915,6 +990,37 @@ function createPhoneRemoteServer({ encrypted = false } = {}) {
     }
   );
 
+  // 8b. send_message
+  tool(
+    'send_message',
+    'Send a WhatsApp or WhatsApp Business text to a phone number and CONFIRM it left: opens the chat with the text filled in, taps Send, then checks the text is in the chat and the box is empty, and says so only when it has seen that. It sends a real message to a real person that cannot be taken back: call it only when the user asked for that message, and read the text and recipient back first if either came from you. Prefer it to open_url + type_text + tap, which can leave the text unsent in the box while every step reports success. The reply names the chat it went to.',
+    {
+      deviceId: z.string().describe('Device id from list_devices'),
+      app: z.enum(['whatsapp', 'whatsapp_business']).describe('Which app sends it. A number can be on both, so say which.'),
+      phone: z.string().describe('Number with its country code, digits only (8-15), e.g. 919876543210'),
+      text: z.string().min(1).max(1000).describe('The message (up to 1000 characters)'),
+    },
+    async ({ deviceId, app, phone, text }, { authInfo }) => {
+      const userId = authInfo.userId;
+      const number = String(phone || '').replace(/[\s()+-]/g, '');
+      if (!/^\d{8,15}$/.test(number)) return textResult('phone must be the number with its country code, digits only (8-15).', true);
+      if (!squash(text)) return textResult('The message is empty.', true);
+      if (!signaling.presence.isOnline(userId, deviceId)) return offline();
+      for (const cap of ['open_url', 'open_url_package', 'ui_tree']) {
+        if (!signaling.deviceSupports(userId, deviceId, cap)) return textResult('This phone build cannot do that yet — update the app.', true);
+      }
+      try {
+        return await sendWhatsApp(userId, deviceId, {
+          pkg: app === 'whatsapp' ? 'com.whatsapp' : 'com.whatsapp.w4b',
+          appName: app === 'whatsapp' ? 'WhatsApp' : 'WhatsApp Business',
+          number, text,
+        });
+      } catch (e) {
+        return textResult(`${e.message} Check the chat with get_ui_tree before sending again: it may have gone.`, true);
+      }
+    }
+  );
+
   // 7b. find_unused_apps
   tool(
     'find_unused_apps',
@@ -1196,7 +1302,16 @@ function createPhoneRemoteServer({ encrypted = false } = {}) {
       const appName = r.name && r.name !== pkg ? r.name.trim() : null;
       const nameRe = appName ? new RegExp(`^${escapeRe(appName)}$`, 'i') : null;
 
-      const storage = await findOnScreen(userId, deviceId, reStorage, 8000, { minY: 0.15, require: nameRe });
+      let storage = await findOnScreen(userId, deviceId, reStorage, 8000, { minY: 0.15, require: nameRe });
+      for (let retry = 0; !storage && retry < 2; retry++) {
+        // The page can still be loading, or the phone can keep an older Settings
+        // page: open it again once, then scroll once in case Storage is below the fold.
+        try {
+          if (retry === 0) await signaling.requestFromPhone(userId, deviceId, (id) => ({ type: 'open_app_settings', id, package: pkg }), 12000, 'app_settings');
+          else await runControl(userId, deviceId, { type: 'control', action: 'scroll', x: 0.5, y: 0.6, dy: 0.3 });
+        } catch { /* the search below reports what is on screen */ }
+        storage = await findOnScreen(userId, deviceId, reStorage, 6000, { minY: 0.15, require: nameRe });
+      }
       if (!storage) return stuck(`Storage (on the App info page of ${appName || pkg})`);
       // Remember which package Settings is, so a popup from any other app
       // can be recognised and closed on the next steps.

@@ -66,7 +66,7 @@ Protocol, threat model and tests: [docs/E2EE.md](docs/E2EE.md).
 | **Act** | *"Find Mom on WhatsApp and type 'on my way', but don't send it."* |
 | **Clean up** | *"Which apps haven't I used in 3 months?"* |
 
-There are **38 tools** behind this, and the results are trimmed to save tokens:
+There are **39 tools** behind this, and the results are trimmed to save tokens:
 the agent reads the screen as a short list of buttons and texts, and takes a
 screenshot only when it has to.
 

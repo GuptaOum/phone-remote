@@ -26,6 +26,7 @@ Every action performed on the phone MUST use one of these standard MCP tools. Ne
 | **`open_settings`** | `deviceId`, `page`, `package` (for app pages) | Open status | Jump straight to a Settings page (wifi, bluetooth, app_info, storage, accessibility...). Prefer over `android.settings.*` URLs. |
 | **`open_file`** | `deviceId`, `path`, `package` (optional) | Open status | Open a file in its default app, or a folder in the system Files app. |
 | **`share_file`** | `deviceId`, `path`, `package`, `phone` (WhatsApp, optional), `tree=true`, `filter` | Share status + new screen's UI tree | Puts exactly that file into an app (photo or PDF into a chat) with no gallery browsing. Sends nothing: check the recipient, then tap Send. |
+| **`send_message`** | `deviceId`, `app` (`whatsapp`/`whatsapp_business`), `phone`, `text` | Where it went, or why it did not | Sends a WhatsApp text and reports success only after seeing the text in the chat with the box empty. Sends a real message: only when the user asked for it. |
 | **`find_unused_apps`** | `deviceId`, `days=30`, `minSizeMB` | Unused apps, biggest first | Best candidates for freeing storage. Read-only. |
 | **`clear_app_storage`** | `deviceId`, `package`, `what` (`cache`/`data`/`both`) | Size before/after | Cache is harmless; data wipes the app. Only for the app the user named. |
 | **`uninstall_app`** | `deviceId`, `package`, `confirm=true` | Uninstall status | PERMANENT. Only when the user explicitly asked for that app. |
