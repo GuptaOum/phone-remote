@@ -9,7 +9,7 @@ when it is lost.
 ## What's inside
 
 - **MCP server reference** (`.mcp.json`): connects Claude to the Phone Remote
-  server at `https://65-1-96-152.sslip.io/mcp`, which exposes 39 tools
+  server at `https://65-1-96-152.sslip.io/mcp`, which exposes 40 tools
   (`list_devices`, `get_ui_tree`, `tap`, `type_text`, `open_app`,
   `open_settings`, `open_file`, `share_file`, `send_local_file`, `get_file`, `delete_file`,
   `read_notifications`, `find_unused_apps`, `clear_app_storage`, and more).
@@ -23,14 +23,17 @@ when it is lost.
   (filtered screen reads, reused coordinates, one call where one exists,
   compact replies, screenshots only when needed).
 
-The plugin runs nothing on your computer. It has no hooks, scripts or local
-servers; it only points Claude at the remote MCP server and adds the skill.
+- **Encrypted helper** (`phone-remote-private`): a second connection that runs
+  on your computer and encrypts everything
+  before it reaches the server, which then only relays sealed messages. It needs
+  [Node.js](https://nodejs.org) 22 or newer and an AI app that runs local MCP
+  servers. It ships inside the plugin as one file, `worker/phone-remote.mjs`,
+  with no dependencies to download, built from `agent/`, `server/` and
+  `client/` by `agent/build.mjs`. It keeps your sign-in token and keys in
+  `~/.phone-remote`.
 
-For **end-to-end encryption** there is a separate, optional helper that is not
-part of this plugin: a small Node program on your computer that your AI app
-talks to over stdio. It encrypts everything before it reaches the server, which
-then only relays sealed messages. Setup is in the
-[main README](https://github.com/GuptaOum/phone-remote#encrypted-option-end-to-end).
+The plugin has no hooks. The helper is the only thing it runs on your computer;
+without Node.js it does not start and the ordinary connection still works.
 
 ## Setup
 
@@ -43,7 +46,9 @@ then only relays sealed messages. Setup is in the
    and add it as a plugin in Claude. No commands needed.
 3. The first time Claude uses the phone, a browser window opens: sign in with
    the same account as the app and approve access.
-4. Ask things like "what's on my phone screen", "open my Download folder" or
+4. For end-to-end encryption, pair once: ask Claude to "pair my phone for
+   encryption". You type your password and the two pairing codes yourself.
+5. Ask things like "what's on my phone screen", "open my Download folder" or
    "find apps I haven't used in a month".
 
 ### Using Claude Code in the terminal?

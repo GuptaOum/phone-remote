@@ -7,6 +7,9 @@
  *   node agent/index.mjs pair             pair with your phone (once)
  *   node agent/index.mjs unpair           forget the paired phones
  *   node agent/index.mjs                  the MCP server your AI app starts
+ *
+ * The plugin ships this as one file, plugin/worker/phone-remote.mjs, built by
+ * build.mjs. The messages name whichever file was started.
  */
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline/promises';
@@ -16,13 +19,14 @@ import { read, write, store } from './store.mjs';
 const require = createRequire(new URL('../server/package.json', import.meta.url));
 const DEFAULT_SERVER = 'https://65-1-96-152.sslip.io';
 const command = process.argv[2];
+const RUN = `node "${process.argv[1]}"`;
 
 // stdout belongs to the AI app; everything else goes to stderr.
 console.log = console.info = console.debug = console.error;
 
 const signedIn = () => {
   const config = read();
-  if (!config.token) throw new Error('Not signed in. Run: node agent/index.mjs login');
+  if (!config.token) throw new Error(`Not signed in. Run: ${RUN} login`);
   return config;
 };
 
@@ -60,7 +64,7 @@ async function login() {
   rl.close();
   const { token } = await api({ server }, '/api/login', { email, password });
   write({ server, token, email });
-  console.error('Signed in. Next: node agent/index.mjs pair');
+  console.error(`Signed in. Next: ${RUN} pair`);
 }
 
 async function pair() {
@@ -103,7 +107,7 @@ async function pair() {
   }
   rl.close();
   if (paired) {
-    console.error('Paired. Add the helper to your AI app (see agent/README.md).');
+    console.error('Paired.');
   } else {
     phone.channel.cancelPairing();
     console.error('Not paired.');
@@ -117,7 +121,8 @@ async function unpair() {
 }
 
 async function serve() {
-  const config = signedIn();
+  // Signing in and pairing can happen after the AI app has started this, so the
+  // server starts either way and reads the saved sign-in when a tool needs it.
   const phones = new Map();
   const signaling = bridge(phones);
   const deps = require('./src/services/mcpDeps');
@@ -127,9 +132,9 @@ async function serve() {
     const fresh = devices.filter((d) => store.marked(d.id) && !phones.has(d.id));
     await Promise.all(fresh.map(async (d) => {
       const phone = new Phone({
-        ...config,
+        ...signedIn(),
         deviceId: d.id,
-        onSignedOut: () => console.error('Signed out by the server. Run: node agent/index.mjs login'),
+        onSignedOut: () => console.error(`Signed out by the server. Run: ${RUN} login`),
       });
       phones.set(d.id, phone);
       const ready = new Promise((resolve) => {
@@ -146,17 +151,17 @@ async function serve() {
     db: {
       // Only the phones this computer is paired with.
       listDevices: async () => {
-        const all = (await api(config, '/api/devices')).devices;
+        const all = (await api(signedIn(), '/api/devices')).devices;
         const marked = all.filter((d) => store.marked(d.id));
         await connect(marked);
         const refused = (d) => phones.get(d.id)?.refused;
         // An empty list would look like "no phone": say what is really wrong.
         if (marked.every(refused) && all.length) {
           throw new Error(`${all.map((d) => d.name || d.model).join(', ')} is on this account but not paired with this computer`
-            + ' (removed in the app, or the app was reinstalled). Run: node agent/index.mjs pair');
+            + ` (removed in the app, or the app was reinstalled). Run: ${RUN} pair`);
         }
         // A phone that dropped this computer stays listed, offline, with what to do.
-        listed = marked.map((d) => (refused(d) ? { ...d, note: 'It removed this computer in the app. Run: node agent/index.mjs pair' } : d));
+        listed = marked.map((d) => (refused(d) ? { ...d, note: `It removed this computer in the app. Run: ${RUN} pair` } : d));
         return listed;
       },
     },
@@ -173,7 +178,7 @@ async function serve() {
     const server = app.listen(0, '127.0.0.1', () => resolve(server));
   });
 
-  if (!store.paired().length) console.error('No phone is paired yet. Run: node agent/index.mjs pair');
+  if (!store.paired().length) console.error(`No phone is paired yet. Run: ${RUN} pair`);
   await deps.db.listDevices().catch((e) => console.error(`Cannot list the phones: ${e.message}`));
 
   const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
@@ -181,7 +186,7 @@ async function serve() {
   const server = createPhoneRemoteServer({ encrypted: true });
   await server.connect(transport);
   const handle = transport.onmessage;
-  const authInfo = { userId: 'me', email: config.email, baseUrl: `http://127.0.0.1:${links.address().port}` };
+  const authInfo = { userId: 'me', get email() { return read().email; }, baseUrl: `http://127.0.0.1:${links.address().port}` };
   transport.onmessage = (message, extra) => handle(message, { ...extra, authInfo });
 
   const quit = () => {
@@ -194,7 +199,7 @@ async function serve() {
 
 const run = { login, pair, unpair, undefined: serve }[command];
 if (!run) {
-  console.error('Usage: node agent/index.mjs [login [server] | pair | unpair]');
+  console.error(`Usage: ${RUN} [login [server] | pair | unpair]`);
   process.exit(1);
 }
 run().then(() => {

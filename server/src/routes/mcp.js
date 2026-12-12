@@ -504,7 +504,7 @@ const TOOL_TITLES = {
   get_foreground_app: 'Get foreground app', get_ui_tree: 'Read screen (UI tree)', wait_for: 'Wait for screen element',
   find_contact: 'Find a contact', send_message: 'Send a WhatsApp message', list_apps: 'List installed apps', find_unused_apps: 'Find unused apps', open_url: 'Open URL or deep link',
   uninstall_app: 'Uninstall app', clear_app_storage: 'Clear app cache / data', read_notifications: 'Read notifications',
-  take_screenshot: 'Take screenshot', tap: 'Tap', long_press: 'Long press', swipe: 'Swipe', scroll: 'Scroll',
+  take_screenshot: 'Take screenshot', tap: 'Tap', long_press: 'Long press', swipe: 'Swipe', scroll: 'Scroll', zoom: 'Pinch to zoom',
   collect_list: 'Read a whole scrolling list',
   type_text: 'Type text', press_key: 'Press key', open_app: 'Open app', open_app_drawer: 'Open app drawer',
   wait: 'Wait', ring: 'Ring phone', flash_light: 'Flash light', list_files: 'List phone files',
@@ -1586,6 +1586,34 @@ function createPhoneRemoteServer({ encrypted = false } = {}) {
       }, durationMs + 5000);
       if (r.err) return r.err;
       return withTree(authInfo.userId, deviceId, textResult(`Swiped (${x1}, ${y1}) → (${x2}, ${y2}).${r.note}`), { tree, filter });
+    }
+  );
+
+  // zoom: a two-finger pinch
+  tool(
+    'zoom',
+    'Pinch with two fingers to zoom a map, photo, web page or document. direction "in" magnifies, "out" shows more. x/y is the point to zoom on (default the middle of the screen). Call again to zoom further. Apps without pinch zoom ignore it.',
+    {
+      deviceId: z.string(),
+      direction: z.enum(['in', 'out']),
+      x: z.number().min(0).max(1).optional().describe('Horizontal position to zoom on (default 0.5)'),
+      y: z.number().min(0).max(1).optional().describe('Vertical position to zoom on (default 0.5)'),
+      amount: z.number().min(0.1).max(1).optional().describe('How strong the pinch is (default 0.6)'),
+      ...treeParams(),
+    },
+    async ({ deviceId, direction, x, y, amount, tree, filter }, { authInfo }) => {
+      if (!signaling.deviceSupports(authInfo.userId, deviceId, 'pinch')) {
+        return textResult('This phone build cannot pinch to zoom — update the Phone Remote app on the phone.', true);
+      }
+      // The gap between the two fingers, as a fraction of the screen's short side.
+      const near = 0.2;
+      const far = near + 0.65 * clamp(amount ?? 0.6, 0.1, 1);
+      const [from, to] = direction === 'in' ? [near, far] : [far, near];
+      const r = await runControl(authInfo.userId, deviceId, {
+        type: 'control', action: 'pinch', x: x ?? 0.5, y: y ?? 0.5, from, to, ms: 350,
+      });
+      if (r.err) return r.err;
+      return withTree(authInfo.userId, deviceId, textResult(`Zoomed ${direction}.${r.note}`), { tree, filter });
     }
   );
 

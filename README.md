@@ -102,7 +102,7 @@ https://github.com/user-attachments/assets/2f5ebf74-f221-4b2c-9a6e-888cfde5c90a
 | **Act** | *"Find Mom on WhatsApp and type 'on my way', but don't send it."* |
 | **Clean up** | *"Which apps haven't I used in 3 months?"* |
 
-There are **39 tools** behind this. Results are kept short: the agent reads the
+There are **40 tools** behind this. Results are kept short: the agent reads the
 screen as a small list of buttons and texts, and takes a screenshot only when it
 has to. Because this is a standard MCP server, you can also schedule it
 (*"every morning, summarise overnight notifications"*) or build your own agents
@@ -135,6 +135,19 @@ server to see nothing.
 2. **Connect your AI** to `https://65-1-96-152.sslip.io/mcp` (table below).
 3. **Approve once.** Sign in with the same account in the browser window that opens. There is no API key to copy.
 
+**Do you need to pair?** Pairing is a [one-time code exchange](#pair-for-encryption-step-by-step)
+with your phone. It depends on what you use:
+
+| You use | Pair first? |
+|---|---|
+| The web dashboard | **Yes.** Until you pair, it will not open the screen, camera, files or location. Ring and flash still work. |
+| The encrypted helper | **Yes.** It only talks to phones it is paired with. |
+| The normal MCP address | No. |
+
+Pairing also turns on **Private mode**, and in Private mode the phone refuses the
+normal MCP address. To use that address after pairing, tap the lock in the phone
+app and turn Private mode off.
+
 **Claude Code** (server and skill together):
 
 ```
@@ -158,14 +171,15 @@ Then run `/mcp`, pick the Phone Remote server and choose *Authenticate*.
 For end-to-end encryption, use the **helper** instead of the address above. It
 needs [Node.js](https://nodejs.org) 22 or newer and the latest app.
 
+The Claude plugin already has it: ask Claude to "pair my phone for encryption".
+For any other AI app, save the one file,
+[`phone-remote.mjs`](https://github.com/GuptaOum/phone-remote/raw/main/plugin/worker/phone-remote.mjs),
+and run:
+
 ```bash
-git clone https://github.com/GuptaOum/phone-remote
-cd phone-remote/server
-npm install --omit=dev
-cd ..
-node agent/index.mjs login
-node agent/index.mjs pair
-claude mcp add phone-remote-private -- node /full/path/phone-remote/agent/index.mjs
+node phone-remote.mjs login
+node phone-remote.mjs pair
+claude mcp add phone-remote-private -- node /full/path/phone-remote.mjs
 ```
 
 During `pair`, tap the lock at the top of the app and choose *Pair a browser*.
@@ -179,8 +193,7 @@ it and talks to it over stdio (its input and output pipes, no network port). The
 helper seals each request, sends it through the server to the phone, and unseals
 the reply before handing it back to the AI. Files you fetch or send use a
 one-time link that only your own computer can open (`127.0.0.1`, valid for a few
-minutes). The helper is not part of the plugin zip: you add it with the command
-above.
+minutes). The plugin zip carries it in `worker/`, so plugin users add nothing.
 
 ### Teach it your phone
 
@@ -253,36 +266,37 @@ desktop and command-line AI apps. A chatbot that only lives in a web page
 (claude.ai in a browser) cannot run it and uses the server address instead, which
 is not encrypted.
 
-**1. Install the helper (once).** You need [Node.js](https://nodejs.org) 22 or newer.
+**1. Sign in (once).** You need [Node.js](https://nodejs.org) 22 or newer. There
+is nothing to clone or install: the helper is the single file
+[`phone-remote.mjs`](https://github.com/GuptaOum/phone-remote/raw/main/plugin/worker/phone-remote.mjs).
+With the Claude plugin you already have it, and Claude tells you the full
+command to run.
 
 ```bash
-git clone https://github.com/GuptaOum/phone-remote
-cd phone-remote/server
-npm install --omit=dev
-cd ..
-node agent/index.mjs login
+node phone-remote.mjs login
 ```
 
 **2. Pair it with the phone (once).**
 
 1. On the phone, open Phone Remote, tap the **lock**, then **Pair a browser**.
-2. On your computer, run `node agent/index.mjs pair` and press Enter when it asks.
+2. On your computer, run `node phone-remote.mjs pair` and press Enter when it asks.
 3. Type the code your computer shows into the phone.
 4. Type the code the phone then shows into your computer.
 
-**3. Add the helper to your AI app.** Use the full path to `agent/index.mjs`.
+**3. Add the helper to your AI app.** The Claude plugin has done this already.
+Elsewhere, use the file's full path:
 
 | AI app | How |
 |---|---|
-| Claude Code | `claude mcp add phone-remote-private -- node /full/path/phone-remote/agent/index.mjs` |
-| OpenAI Codex | `codex mcp add phone-remote-private -- node /full/path/phone-remote/agent/index.mjs` |
+| Claude Code | `claude mcp add phone-remote-private -- node /full/path/phone-remote.mjs` |
+| OpenAI Codex | `codex mcp add phone-remote-private -- node /full/path/phone-remote.mjs` |
 | Claude Desktop, Cursor, Antigravity | Add this under `mcpServers` in the app's MCP config file (`mcp.json`, `mcp_config.json` or similar), then restart the app |
 | VS Code | The same, under `servers` in `.vscode/mcp.json`, with `"type": "stdio"` |
 
 ```json
 "phone-remote-private": {
   "command": "node",
-  "args": ["/full/path/phone-remote/agent/index.mjs"]
+  "args": ["/full/path/phone-remote.mjs"]
 }
 ```
 
@@ -297,9 +311,9 @@ helper answers with the phone's status.
 | You see | What it means | Do this |
 |---|---|---|
 | *"not pairing"* | The phone was not on **Pair a browser** when you pressed Enter | Start again from the phone |
-| *"Removed"* or *"not paired"* | The phone forgot this computer (you removed it, or reinstalled the app) | Run `node agent/index.mjs pair` again |
+| *"Removed"* or *"not paired"* | The phone forgot this computer (you removed it, or reinstalled the app) | Run `node phone-remote.mjs pair` again |
 
-To undo it all, run `node agent/index.mjs unpair` and remove the computer in the
+To undo it all, run `node phone-remote.mjs unpair` and remove the computer in the
 phone app.
 
 ## The Android app

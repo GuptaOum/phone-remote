@@ -17,9 +17,10 @@ const { Pieces, lost } = require('./src/services/pieces');
 const TOTAL_TIMEOUT_MS = 5 * 60 * 1000;
 const RETRY_MS = 3000;
 const CAPS_TIMEOUT_MS = 5000;
+const RUN = `node "${process.argv[1]}"`;
 const EVERYTHING = { has: () => true }; // sealed messages can only be from the phone
 const REMOVED = 'The phone no longer accepts this computer: its pairing was removed in the app, so nothing was done. '
-  + 'To use it again, the user runs: node agent/index.mjs pair';
+  + `To use it again, the user runs: node "${process.argv[1]}" pair`;
 
 /** One phone: a socket to the server and the encrypted line inside it. */
 export class Phone {

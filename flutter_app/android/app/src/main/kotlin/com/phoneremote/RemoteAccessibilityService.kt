@@ -197,6 +197,32 @@ class RemoteAccessibilityService : AccessibilityService() {
         dispatchGestureWithResult(GestureDescription.Builder().addStroke(stroke).build(), onResult)
     }
 
+    // ── Pinch ─────────────────────────────────────────────────────────────
+    /**
+     * Two fingers moving apart (zoom in) or together (zoom out) along a diagonal
+     * through (cx, cy). from and to are the gap between them as a fraction of
+     * the screen's short side. The centre is pulled in from the edges, where
+     * Android takes a finger for Back, Home or the notification shade.
+     */
+    fun pinch(cx: Float, cy: Float, width: Float, height: Float, from: Float, to: Float,
+              durationMs: Long, onResult: ((Boolean) -> Unit)? = null) {
+        val short = minOf(width, height)
+        val start = from.coerceIn(0.05f, 0.85f) * short
+        val end = to.coerceIn(0.05f, 0.85f) * short
+        // Half the gap, along each axis of the diagonal.
+        val reach = maxOf(start, end) * 0.3536f
+        val x = cx.coerceIn(width * 0.08f + reach, width * 0.92f - reach)
+        val y = cy.coerceIn(height * 0.1f + reach, height * 0.9f - reach)
+        val gesture = GestureDescription.Builder()
+        for (side in floatArrayOf(-1f, 1f)) {
+            val a = side * start * 0.3536f
+            val b = side * end * 0.3536f
+            val path = Path().apply { moveTo(x + a, y + a); lineTo(x + b, y + b) }
+            gesture.addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+        }
+        dispatchGestureWithResult(gesture.build(), onResult)
+    }
+
     // ── Scroll ────────────────────────────────────────────────────────────
     fun scroll(x: Float, y: Float, deltaY: Float, onResult: ((Boolean) -> Unit)? = null) {
         val dist = (deltaY * 600).coerceIn(-800f, 800f)

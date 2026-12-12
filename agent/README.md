@@ -13,6 +13,23 @@ It is optional. Choose per AI app:
 
 The AI company still sees everything the agent reads. The server still sees who is connected, when, and how big each message is.
 
+## Quick start (any AI app, needs only Node 22 or newer)
+
+The Phone Remote plugin ships the helper and adds it for you. For any other AI app, save the one file [`phone-remote.mjs`](https://github.com/GuptaOum/phone-remote/raw/main/plugin/worker/phone-remote.mjs), then:
+
+```
+node phone-remote.mjs login
+node phone-remote.mjs pair
+```
+
+Add it as a local MCP server: command `node`, argument the file's full path. In Claude Code:
+
+```
+claude mcp add phone-remote-private -- node /full/path/phone-remote.mjs
+```
+
+The sections below are for running it from a copy of the repo instead.
+
 ## Set up
 
 You need [Node.js](https://nodejs.org) 22 or newer, and the latest Phone Remote app on the phone.
@@ -72,6 +89,15 @@ node agent/index.mjs unpair
 ```
 
 Then remove this computer in the phone app too. The token and keys are in `~/.phone-remote/agent.json`; delete that file to sign out. Anyone who can read it can use your phone. On Windows the helper restricts that folder to your user (it runs `icacls`), so a folder on another drive is not left open to other accounts.
+
+## Build the plugin's copy
+
+The plugin ships the helper as one file with no dependencies, `plugin/worker/phone-remote.mjs`, built from this folder, `server/src` and `client/src/e2e`. After changing any of them, build it again and commit it:
+
+```
+(cd ../server && npm ci) && npm ci
+npm run build
+```
 
 ## Test
 

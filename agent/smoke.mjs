@@ -89,7 +89,7 @@ let dropAtChunk = -1; // the phone loses its network when this piece of an uploa
 let dropAtPiece = -1; // the same, when it is about to send this piece of a download
 let dropSilently = false; // a network switch: the old connection is left hanging
 let askedFrom = [];
-const CAPS = ['control_ack', 'device_status', 'ui_tree', 'clipboard', 'set_clipboard', 'open_url', 'open_url_package', 'e2e1'];
+const CAPS = ['control_ack', 'device_status', 'ui_tree', 'clipboard', 'set_clipboard', 'open_url', 'open_url_package', 'pinch', 'e2e1'];
 const location = { type: 'location', lat: 12.5, lng: 77.5, accuracy: 10, altitude: 900, timestamp: Date.now() };
 const nodes = Array.from({ length: 60 }, (_, i) => ({ text: `Row number ${i}`, cls: 'TextView', x: 0.5, y: (i + 1) / 62, clickable: true }));
 
@@ -209,7 +209,7 @@ await openPhone();
 // ── The helper: sign in and pair, as a person would ─────────────────────────
 const home = join(tmp, 'helper');
 const helper = (args) => {
-  const p = spawn('node', [join(root, 'agent', 'index.mjs'), ...args], { env: { ...process.env, PHONE_REMOTE_HOME: home } });
+  const p = spawn('node', [process.env.HELPER || join(root, 'agent', 'index.mjs'), ...args], { env: { ...process.env, PHONE_REMOTE_HOME: home } });
   children.push(p);
   p.err = '';
   p.stderr.on('data', (d) => { p.err += d; });
@@ -274,6 +274,7 @@ const d = { deviceId: DEVICE };
 const TASKS = [
   ['Read device status', 'get_device_status', d, (r) => assert.match(text(r), /80%/)],
   ['Tap', 'tap', { ...d, x: 0.5, y: 0.5, tree: false }, (r) => assert.match(text(r), /Tapped/)],
+  ['Pinch to zoom', 'zoom', { ...d, direction: 'in', tree: false }, (r) => assert.match(text(r), /Zoomed in/)],
   ['Read the screen', 'get_ui_tree', d, (r) => assert.match(text(r), /Row number 5/)],
   ['Tap, then read screen', 'tap', { ...d, x: 0.5, y: 0.5, tree: true }, (r) => assert.match(text(r), /Row number 5/)],
   ['List files', 'list_files', { ...d, path: ROOT }, (r) => assert.match(text(r), /file-3\.txt/)],
@@ -409,7 +410,7 @@ try {
   for (const [name, args] of [['flash_light', d], ['ring', d], ['get_device_status', d]]) {
     const r = await encrypted(name, args);
     assert.ok(r.isError, `${name} after removal: ${text(r)}`);
-    assert.match(text(r), /pairing was removed.*agent\/index\.mjs pair/, `${name}: ${text(r)}`);
+    assert.match(text(r), /pairing was removed.*(\.mjs"|@[\d.]+) pair/, `${name}: ${text(r)}`);
   }
   assert.match(text(await encrypted('list_devices', {})), /not paired with this computer/);
   assert.equal(flashes, 1, 'nothing reached the phone after removal');
@@ -420,7 +421,7 @@ try {
   writeFileSync(join(home, 'agent.json'), JSON.stringify({ ...kept, peers: {} }));
   const unpaired = await encrypted('list_devices', {});
   assert.ok(unpaired.isError);
-  assert.match(text(unpaired), /not paired with this computer.*agent\/index\.mjs pair/);
+  assert.match(text(unpaired), /not paired with this computer.*(\.mjs"|@[\d.]+) pair/);
   console.log('ok  helper: an unpaired phone is named, with what to run');
 } catch (e) {
   console.error('\nFAILED:', e.message);

@@ -69,7 +69,7 @@ class ConnectionForegroundService : Service() {
     // What this build can do. The server hears it at registration, a paired AI helper over its own line.
     private val CAPS = listOf(
         "control_ack", "device_status", "ui_tree",
-        "list_apps", "contacts", "open_url", "open_url_package", "notifications", "paste", "uninstall_app", "app_sizes", "app_settings", "app_usage", "open_settings", "open_file", "share_file", "clipboard", "set_clipboard", "replace_text", "set_volume",
+        "list_apps", "contacts", "open_url", "open_url_package", "notifications", "paste", "uninstall_app", "app_sizes", "app_settings", "app_usage", "open_settings", "open_file", "share_file", "clipboard", "set_clipboard", "replace_text", "set_volume", "pinch",
         "frame_ack", "webrtc_screen", "webrtc_camera",
         "file_media", "e2e1",
     )
@@ -992,7 +992,7 @@ class ConnectionForegroundService : Service() {
         } catch (_: Exception) {}
     }
 
-    private val OWN_SCREEN_ACTIONS = setOf("tap", "swipe", "long_press", "scroll", "text", "paste")
+    private val OWN_SCREEN_ACTIONS = setOf("tap", "swipe", "long_press", "pinch", "scroll", "text", "paste")
 
     private fun handleControl(json: JSONObject) {
         val id = json.optString("id")
@@ -1044,6 +1044,15 @@ class ConnectionForegroundService : Service() {
                     val y = (json.getDouble("y") * h).toFloat()
                     svc.swipe(x, y, x, y, json.optInt("ms", 800).coerceIn(500, 3000).toLong(), gestureAck)
                 }
+                "pinch"    -> svc.pinch(
+                    (json.getDouble("x") * w).toFloat(),
+                    (json.getDouble("y") * h).toFloat(),
+                    w, h,
+                    json.getDouble("from").toFloat(),
+                    json.getDouble("to").toFloat(),
+                    json.optInt("ms", 350).coerceIn(100, 2000).toLong(),
+                    gestureAck
+                )
                 "scroll"   -> svc.scroll(
                     (json.getDouble("x") * w).toFloat(),
                     (json.getDouble("y") * h).toFloat(),

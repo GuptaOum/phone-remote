@@ -3,6 +3,10 @@
     "phone-remote": {
       "type": "http",
       "url": "https://65-1-96-152.sslip.io/mcp"
+    },
+    "phone-remote-private": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/worker/phone-remote.mjs"]
     }
   }
 }

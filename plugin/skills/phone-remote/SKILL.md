@@ -16,8 +16,9 @@ phone, and before any phone tool, ask: **"Encrypted or unencrypted?"** Then
 wait.
 
 - **Encrypted:** use the `phone-remote-private` tools (the end-to-end encrypted
-  helper). If you do not have them, send the user to
-  https://github.com/GuptaOum/phone-remote#encrypted-option-end-to-end and stop.
+  helper, which this plugin starts with `npx`). If you do not have them, the
+  helper is not running: it needs Node.js 22 or newer and an AI app that runs
+  local MCP servers. Say so and stop.
 - **Unencrypted:** use the ordinary tools. The Phone Remote server can read what
   passes through them.
 
@@ -49,13 +50,15 @@ Pairing is needed when the encrypted tools say a phone "is on this account but
 not paired with this computer", list no device although the phone is online,
 or refuse with "not paired". It also happens after the phone app is
 reinstalled. Do not retry the tool and do not switch to unencrypted tools to
-get around it. Tell the user why. If you can start a command on their PC in a
-terminal they can see and type into, start `node agent/index.mjs pair` there
-yourself, from the phone-remote folder (if you do not know where it is, ask).
-If you cannot, ask them to run it. Then show these steps and wait:
+get around it. Tell the user why. The encrypted tool's message gives the exact
+command, `node "<path>" pair`; the file is `worker/phone-remote.mjs` in this
+plugin's folder. If you can start a command on their PC in a terminal they can
+see and type into, start it there yourself. If you cannot, ask them to run it.
+If it says they are not signed in, they first run the same command with `login`
+instead of `pair` and type their own email and password. Then show these steps
+and wait:
 
-1. On the PC, in the phone-remote folder, `node agent/index.mjs pair` (already
-   running if you started it)
+1. On the PC, the `pair` command (already running if you started it)
 2. On the phone, open Phone Remote, tap the lock at the top, then
    **Pair a browser**
 3. On the PC, press Enter
@@ -117,7 +120,7 @@ of pass/fail and the exact error for each failure.
    get wrong. `collect_list` scrolls, stitches the screens and returns one
    numbered row per item. It reads text only; use `get_ui_tree` afterwards
    when you need to tap a row.
-4. **Act.** `tap` / `long_press` / `scroll` / `type_text` / `press_key`.
+4. **Act.** `tap` / `long_press` / `scroll` / `zoom` / `type_text` / `press_key`.
    Coordinates are always 0.0-1.0 fractions of the screen, never pixels.
 5. **Wait for the result, don't sleep.** After anything that loads or
    navigates, `wait_for(text=... | id=... | app=...)`. Use `gone:true` to wait
