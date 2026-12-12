@@ -18,16 +18,14 @@ hosted or self-hosted.
 
 ## Demo
 
-One prompt, and the agent sets the phone's wallpaper on its own. Laptop on the
-left, phone on the right:
+You type a request on the laptop and the phone does it. Laptop on the left,
+phone on the right:
 
-> `C:\Users\hp\Desktop\phoneimg.jpg set this image as phone wallpaper for both homescreen and lockscreen`
+https://github.com/user-attachments/assets/a040c1e4-bf25-47a5-8cef-a517ba61e52d
 
-https://github.com/user-attachments/assets/2f5ebf74-f221-4b2c-9a6e-888cfde5c90a
+### Prompts given to the Phone Remote MCP in this demo
 
-### Prompts given to the Phone Remote MCP in the longer demo
-
-These are the exact requests behind the longer demo, with spelling tidied. The AI
+These are the exact requests behind the video above, with spelling tidied. The AI
 ran them through the Phone Remote MCP over the **encrypted** route
 (`phone-remote-private`). Under each one are the Phone Remote tools it used.
 
@@ -83,6 +81,15 @@ phone-remote-demo folder on my desktop and show it on screen.
 ```
 
 Tools: `open_app`, `tap`, `list_files`, `get_file`
+
+### Set a wallpaper with one prompt
+
+One prompt, and the agent sets the phone's wallpaper on its own. Laptop on the
+left, phone on the right:
+
+> `C:\Users\hp\Desktop\phoneimg.jpg set this image as phone wallpaper for both homescreen and lockscreen`
+
+https://github.com/user-attachments/assets/2f5ebf74-f221-4b2c-9a6e-888cfde5c90a
 
 ## What you can ask
 
