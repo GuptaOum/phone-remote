@@ -16,7 +16,7 @@ phone, and before any phone tool, ask: **"Encrypted or unencrypted?"** Then
 wait.
 
 - **Encrypted:** use the `phone-remote-private` tools (the end-to-end encrypted
-  helper, which this plugin starts with `npx`). If you do not have them, the
+  helper, which this plugin starts with `node`). If you do not have them, the
   helper is not running: it needs Node.js 22 or newer and an AI app that runs
   local MCP servers. Say so and stop.
 - **Unencrypted:** use the ordinary tools. The Phone Remote server can read what
