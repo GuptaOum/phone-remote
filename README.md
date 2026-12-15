@@ -332,6 +332,25 @@ It keeps working in the background, even when closed.
 flashlight still work. Tapping, typing, opening apps, the screen and the clipboard
 need it unlocked. Nothing gets past your PIN or fingerprint.
 
+### Which Android versions work
+
+> **Disclaimer:** the app installs on **Android 7.0 (API 24) and newer**, but it
+> has been tested on only one phone: a realme RMX3151 on Android 13. Other
+> versions and brands should work as described below, but that has not been
+> checked. Phone makers' battery savers and custom Android skins can stop the app
+> in the background; if that happens, set its battery use to unrestricted.
+
+| Android | What to expect |
+|---|---|
+| 7.0 and newer | Taps, swipes, pinch zoom, typing, reading the screen as text, files, notifications, location, the live screen |
+| 8.0 and newer | Also the size of each app's storage, once you grant Usage access |
+| 12 and newer | Also `take_screenshot`. On older phones it fails with `requires_android_12`, and the AI reads the screen as text instead |
+| 14 and newer | Android asks you to allow screen sharing each time the live screen starts |
+
+The phone should be set to **English**: the AI finds buttons by their English
+labels, so on another language it reports a warning and some steps may fail.
+Android only: there is no iPhone version.
+
 ## Hosted on AWS
 
 The hosted service at `https://65-1-96-152.sslip.io` runs on one **AWS EC2**
