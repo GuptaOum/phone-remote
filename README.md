@@ -100,7 +100,9 @@ https://github.com/user-attachments/assets/2f5ebf74-f221-4b2c-9a6e-888cfde5c90a
 | **Read** | *"Did an OTP come in?"* · *"Summarise my notifications."* |
 | **Move files** | *"Get medical.pdf from my phone."* · *"Put this photo on my phone."* |
 | **Act** | *"Find Mom on WhatsApp and type 'on my way', but don't send it."* |
-| **Clean up** | *"Which apps haven't I used in 3 months?"* |
+| **Zoom** | *"Zoom out on the map and tell me which area this is."* (a two-finger pinch) |
+| **Settings** | *"Open the Wi-Fi settings."* · *"Set the volume to 40%."* · *"Copy this text to my phone's clipboard."* |
+| **Clean up** | *"Which apps haven't I used in 3 months?"* · *"Clear the cache of Instagram."* |
 
 There are **40 tools** behind this. Results are kept short: the agent reads the
 screen as a small list of buttons and texts, and takes a screenshot only when it
@@ -131,7 +133,7 @@ server to see nothing.
 
 ## Quick start
 
-1. **Install the app:** [`phone-remote.apk`](https://65-1-96-152.sslip.io/phone-remote.apk). Create an account and allow the permissions it asks for.
+1. **Install the app:** [`phone-remote.apk`](https://65-1-96-152.sslip.io/phone-remote.apk) (also on the [releases page](https://github.com/GuptaOum/phone-remote/releases/latest)). It is not on Google Play, so Android asks you to allow installing from your browser or file manager. Create an account and allow the permissions it asks for. [Which Android versions work](#which-android-versions-work).
 2. **Connect your AI** to `https://65-1-96-152.sslip.io/mcp` (table below).
 3. **Approve once.** Sign in with the same account in the browser window that opens. There is no API key to copy.
 
@@ -197,9 +199,11 @@ minutes). The plugin zip carries it in `worker/`, so plugin users add nothing.
 
 ### Teach it your phone
 
-The [`phone-remote` skill](plugin/skills/phone-remote) shows agents the shortcuts
-and safety rules. It is plain Markdown, so you can add your own apps, routines
-and limits (*"never open my banking apps"*).
+The Claude plugin carries two skills. The [`phone-remote` skill](plugin/skills/phone-remote)
+shows agents the shortcuts and safety rules, and the
+[`pinch-zoom` skill](plugin/skills/pinch-zoom) shows them how to zoom a map, photo
+or page. They are plain Markdown, so you can add your own apps, routines and
+limits (*"never open my banking apps"*).
 
 ```bash
 npx skills add GuptaOum/phone-remote
