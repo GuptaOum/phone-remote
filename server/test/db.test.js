@@ -21,6 +21,22 @@ test.after(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('the health ping reads the database and fails when the table is gone', async (t) => {
+  await db.ping();
+  if (process.env.TEST_DATABASE_URL) return t.diagnostic('failure case is checked on SQLite only');
+
+  const Database = require('better-sqlite3');
+  const other = new Database(process.env.SQLITE_PATH);
+  try {
+    other.exec('ALTER TABLE users RENAME TO users_gone');
+    await assert.rejects(db.ping(), /no such table/i);
+    other.exec('ALTER TABLE users_gone RENAME TO users');
+  } finally {
+    other.close();
+  }
+  await db.ping();
+});
+
 test('users are stored and found by lower-cased email', async () => {
   user = await db.createUser(email, 'hash-1');
   assert.strictEqual(user.email, email.toLowerCase());

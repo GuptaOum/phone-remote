@@ -72,6 +72,24 @@ async function run(query) {
   }
 }
 
+/**
+ * Health check: read one row from a real table. `SELECT 1` would succeed even
+ * with the tables missing. Gives up after `ms`, so an unreachable Postgres
+ * counts as a failure instead of leaving the request hanging.
+ */
+async function ping(ms = 2000) {
+  const { users } = tables;
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`database did not answer in ${ms} ms`)), ms);
+  });
+  try {
+    await Promise.race([run(orm.select({ id: users.id }).from(users).limit(1)), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ── Users ────────────────────────────────────────────────────────────────────
 
 async function createUser(email, passwordHash) {
@@ -164,7 +182,7 @@ async function getOAuthClient(clientId) {
 }
 
 module.exports = {
-  init, createUser, getUserByEmail, getUserById, bumpTokenVersion, upsertDevice, getDevice, revokeDeviceRow, touchDevice, listDevices, deleteDevice,
+  init, ping, createUser, getUserByEmail, getUserById, bumpTokenVersion, upsertDevice, getDevice, revokeDeviceRow, touchDevice, listDevices, deleteDevice,
   saveOAuthClient, getOAuthClient,
   close: async () => close && close(),
 };

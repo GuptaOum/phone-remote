@@ -83,7 +83,18 @@ async function main() {
     });
   }
 
-  app.get('/health', (_, res) => res.json({ ok: true }));
+  // Deploys and Docker go by the status code: 503 keeps a new copy that cannot
+  // read the database from going live. The reason goes to the log only, since
+  // anyone can call this.
+  app.get('/health', async (_, res) => {
+    try {
+      await db.ping();
+      res.json({ ok: true });
+    } catch (e) {
+      console.error('Health check failed:', e.message);
+      res.status(503).json({ ok: false });
+    }
+  });
 
   // Unauthenticated, so bad input must get an answer rather than throw.
   app.get('/qr', async (req, res) => {
